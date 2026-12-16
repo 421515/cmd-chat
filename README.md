@@ -1,7 +1,5 @@
 # 515
 
-A small dark old-web site with a public chat, accounts, wons and packs to open.
-
 **Live site:** <https://421515.github.io/cmd-chat/>  
 **Server:** <https://cmd-chat-4lreps.freebuff.site>  
 **Preview (test database):** <https://cmd-chat-4lreps-preview.freebuff.site>
