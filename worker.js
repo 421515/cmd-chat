@@ -127,7 +127,7 @@ async function hashIp(request) {
     "local";
   const digest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(`cmd-chat:${ipy`)
+    new TextEncoder().encode(`cmd-chat:${ip}`)
   );
   return Array.from(new Uint8Array(digest).slice(0, 16), (byte) =>
     byte.toString(16).padStart(2, "0")
