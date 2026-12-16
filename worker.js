@@ -1,14 +1,36 @@
 /**
- * cmd://chat
+ * 515
  *
- * Serves the shared "main" room API and falls back to static assets.
+ * Shared chat, accounts, wons and 515 packs.
  * Storage: Cloudflare D1 binding `DB` (schema is created on first use).
  *
  * API
  *   GET  /api/health
+ *   POST /api/gate              { password }
+ *   POST /api/register          { gate, username, password }
+ *   POST /api/login             { gate, username, password }
+ *   POST /api/logout            (Bearer token)
+ *   GET  /api/me                (Bearer token)
+ *   POST /api/gamble/open       (Bearer token)
  *   GET  /api/messages?after=<id>&limit=<n>
- *   POST /api/messages  { username, body, client }
+ *   POST /api/messages          { body, client } (Bearer token)
  */
+
+const SITE_PASSWORD_FALLBACK = "515";
+const STARTING_BALANCE = 10000;
+const PACK_COST = 515;
+const PACK_TIERS = [
+  { payout: 0, chance: 4000 },
+  { payout: 100, chance: 2500 },
+  { payout: 250, chance: 2000 },
+  { payout: 515, chance: 1000 },
+  { payout: 1030, chance: 300 },
+  { payout: 5150, chance: 180 },
+  { payout: 51500, chance: 20 },
+];
+
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const PBKDF2_ITERATIONS = 100000;
 
 const SHORT_WINDOW_MS = 10_000;
 const SHORT_MAX = 10;
@@ -30,9 +52,13 @@ const RESERVED_USERNAMES = new Set([
   "server",
   "cmd",
   "cmdchat",
+  "root",
+  "owner",
+  "515",
 ]);
 
 const schemaReady = new WeakMap();
+const encoder = new TextEncoder();
 
 function json(payload, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -41,7 +67,7 @@ function json(payload, options = {}) {
   headers.set("x-content-type-options", "nosniff");
   headers.set("access-control-allow-origin", "*");
   headers.set("access-control-allow-methods", "GET, POST, OPTIONS");
-  headers.set("access-control-allow-headers", "content-type");
+  headers.set("access-control-allow-headers", "authorization, content-type");
   headers.set("access-control-max-age", "86400");
   return new Response(JSON.stringify(payload), {
     status: options.status || 200,
@@ -59,7 +85,7 @@ function preflight() {
     headers: {
       "access-control-allow-origin": "*",
       "access-control-allow-methods": "GET, POST, OPTIONS",
-      "access-control-allow-headers": "content-type",
+      "access-control-allow-headers": "authorization, content-type",
       "access-control-max-age": "86400",
     },
   });
@@ -68,8 +94,8 @@ function preflight() {
 function ensureSchema(db) {
   let pending = schemaReady.get(db);
   if (!pending) {
-    pending = db
-      .batch([
+    pending = (async () => {
+      await db.batch([
         db.prepare(`
           CREATE TABLE IF NOT EXISTS messages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -77,20 +103,171 @@ function ensureSchema(db) {
             body TEXT NOT NULL,
             client TEXT NOT NULL,
             ip_hash TEXT NOT NULL,
-            created_at INTEGER NOT NULL
+            created_at INTEGER NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'text',
+            amount INTEGER
           )
         `),
         db.prepare(
           "CREATE INDEX IF NOT EXISTS idx_messages_ip_created_at ON messages(ip_hash, created_at)"
         ),
-      ])
-      .catch((error) => {
-        schemaReady.delete(db);
-        throw error;
-      });
+        db.prepare(`
+          CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            username_key TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            password_salt TEXT NOT NULL,
+            balance INTEGER NOT NULL DEFAULT 10000,
+            created_at INTEGER NOT NULL
+          )
+        `),
+        db.prepare(`
+          CREATE TABLE IF NOT EXISTS sessions (
+            token_hash TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL
+          )
+        `),
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)"
+        ),
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)"
+        ),
+        db.prepare(`
+          CREATE TABLE IF NOT EXISTS pack_opens (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            cost INTEGER NOT NULL,
+            payout INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+          )
+        `),
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS idx_pack_opens_user ON pack_opens(user_id, id)"
+        ),
+      ]);
+
+      // Older copies of the chat database do not have these two columns yet.
+      const info = await db.prepare("PRAGMA table_info(messages)").all();
+      const columns = new Set(
+        (Array.isArray(info.results) ? info.results : []).map((row) =>
+          String(row.name)
+        )
+      );
+      const additions = [
+        ["kind", "TEXT NOT NULL DEFAULT 'text'"],
+        ["amount", "INTEGER"],
+      ];
+      for (const [name, ddl] of additions) {
+        if (!columns.has(name)) {
+          try {
+            await db
+              .prepare(`ALTER TABLE messages ADD COLUMN ${name} ${ddl}`)
+              .run();
+          } catch (error) {
+            // A parallel request may have added the column first.
+          }
+        }
+      }
+
+      const check = await db.prepare("PRAGMA table_info(messages)").all();
+      const finalColumns = new Set(
+        (Array.isArray(check.results) ? check.results : []).map((row) =>
+          String(row.name)
+        )
+      );
+      if (!finalColumns.has("kind") || !finalColumns.has("amount")) {
+        throw new Error("The messages table is missing required columns.");
+      }
+    })().catch((error) => {
+      schemaReady.delete(db);
+      throw error;
+    });
     schemaReady.set(db, pending);
   }
   return pending;
+}
+
+/* ---------- Small helpers ---------- */
+
+function bytesToHex(bytes) {
+  let out = "";
+  for (const byte of bytes) {
+    out += byte.toString(16).padStart(2, "0");
+  }
+  return out;
+}
+
+function hexToBytes(hex) {
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+function randomHex(byteCount) {
+  const bytes = new Uint8Array(byteCount);
+  crypto.getRandomValues(bytes);
+  return bytesToHex(bytes);
+}
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(text));
+  return bytesToHex(new Uint8Array(digest));
+}
+
+async function hashPassword(password, saltHex) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(password),
+    "PBKDF2",
+    false,
+    ["deriveBits"]
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: "PBKDF2",
+      hash: "SHA-256",
+      salt: hexToBytes(saltHex),
+      iterations: PBKDF2_ITERATIONS,
+    },
+    key,
+    256
+  );
+  return bytesToHex(new Uint8Array(bits));
+}
+
+function constantTimeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") {
+    return false;
+  }
+  const left = encoder.encode(a);
+  const right = encoder.encode(b);
+  if (left.length !== right.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < left.length; i += 1) {
+    diff |= left[i] ^ right[i];
+  }
+  return diff === 0;
+}
+
+function sitePassword(env) {
+  return typeof env.SITE_PASSWORD === "string" && env.SITE_PASSWORD.length > 0
+    ? env.SITE_PASSWORD
+    : SITE_PASSWORD_FALLBACK;
+}
+
+function gateOk(payload, env) {
+  return (
+    typeof payload.gate === "string" &&
+    constantTimeEqual(payload.gate, sitePassword(env))
+  );
 }
 
 function usernameProblem(username) {
@@ -107,6 +284,17 @@ function usernameProblem(username) {
   return "";
 }
 
+function passwordProblem(password) {
+  const length = Array.from(password).length;
+  if (length < 6) {
+    return "Passwords need at least 6 characters.";
+  }
+  if (length > 72) {
+    return "Passwords can have at most 72 characters.";
+  }
+  return "";
+}
+
 function cleanBody(value) {
   return value
     .normalize("NFC")
@@ -119,6 +307,29 @@ function cleanBody(value) {
     .trim();
 }
 
+async function readJson(request) {
+  const declaredBytes = Number(request.headers.get("content-length") || 0);
+  if (declaredBytes > MAX_REQUEST_BYTES) {
+    return { error: fail(413, "That request is too large.") };
+  }
+
+  const raw = await request.text();
+  if (raw.length > MAX_REQUEST_BYTES) {
+    return { error: fail(413, "That request is too large.") };
+  }
+
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch (error) {
+    return { error: fail(400, "Send a JSON body.") };
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return { error: fail(400, "Send a JSON object.") };
+  }
+  return { payload };
+}
+
 async function hashIp(request) {
   const forwarded = request.headers.get("x-forwarded-for");
   const ip =
@@ -127,14 +338,313 @@ async function hashIp(request) {
     "local";
   const digest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(`cmd-chat:${ip}`)
+    encoder.encode(`515:${ip}`)
   );
   return Array.from(new Uint8Array(digest).slice(0, 16), (byte) =>
     byte.toString(16).padStart(2, "0")
   ).join("");
 }
 
-async function handleGet(url, env) {
+/* ---------- Accounts and sessions ---------- */
+
+function bearerToken(request) {
+  const header = request.headers.get("authorization") || "";
+  const match = /^Bearer\s+([a-f0-9]{64})$/i.exec(header.trim());
+  return match ? match[1].toLowerCase() : "";
+}
+
+async function createSession(env, userId, now) {
+  const token = randomHex(32);
+  const tokenHash = await sha256Hex(token);
+  await env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?")
+    .bind(now)
+    .run();
+  await env.DB.prepare(
+    "INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)"
+  )
+    .bind(tokenHash, userId, now, now + SESSION_TTL_MS)
+    .run();
+  return token;
+}
+
+async function getSessionUser(request, env) {
+  const token = bearerToken(request);
+  if (!token) {
+    return null;
+  }
+  const tokenHash = await sha256Hex(token);
+  const row = await env.DB.prepare(
+    "SELECT u.id, u.username, u.balance, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?"
+  )
+    .bind(tokenHash)
+    .first();
+  if (!row) {
+    return null;
+  }
+  if (Number(row.expires_at) <= Date.now()) {
+    await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?")
+      .bind(tokenHash)
+      .run();
+    return null;
+  }
+  return {
+    id: Number(row.id),
+    username: String(row.username),
+    balance: Number(row.balance),
+    tokenHash,
+  };
+}
+
+async function getRecentOpens(env, userId) {
+  const result = await env.DB.prepare(
+    "SELECT id, cost, payout, created_at FROM pack_opens WHERE user_id = ? ORDER BY id DESC LIMIT 10"
+  )
+    .bind(userId)
+    .all();
+  return (Array.isArray(result.results) ? result.results : []).map((row) => ({
+    id: Number(row.id),
+    cost: Number(row.cost),
+    payout: Number(row.payout),
+    createdAt: Number(row.created_at),
+  }));
+}
+
+/* ---------- Gate and auth handlers ---------- */
+
+async function handleGate(request, env) {
+  if (request.method !== "POST") {
+    return fail(405, "Method not allowed.", { allow: "POST, OPTIONS" });
+  }
+  const { payload, error } = await readJson(request);
+  if (error) {
+    return error;
+  }
+  const password = typeof payload.password === "string" ? payload.password : "";
+  if (!password || !constantTimeEqual(password, sitePassword(env))) {
+    return fail(403, "Wrong password.");
+  }
+  return json({ ok: true });
+}
+
+async function handleRegister(request, env) {
+  if (request.method !== "POST") {
+    return fail(405, "Method not allowed.", { allow: "POST, OPTIONS" });
+  }
+  const { payload, error } = await readJson(request);
+  if (error) {
+    return error;
+  }
+  if (!gateOk(payload, env)) {
+    return fail(403, "Enter the site password first.");
+  }
+
+  const username =
+    typeof payload.username === "string"
+      ? payload.username.normalize("NFC").trim()
+      : "";
+  const nameProblem = usernameProblem(username);
+  if (nameProblem) {
+    return fail(400, nameProblem);
+  }
+
+  const password = typeof payload.password === "string" ? payload.password : "";
+  const passwordError = passwordProblem(password);
+  if (passwordError) {
+    return fail(400, passwordError);
+  }
+
+  const salt = randomHex(16);
+  const hash = await hashPassword(password, salt);
+  const now = Date.now();
+
+  let userId = 0;
+  try {
+    const result = await env.DB.prepare(
+      "INSERT INTO users (username, username_key, password_hash, password_salt, balance, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    )
+      .bind(
+        username,
+        username.toLowerCase(),
+        hash,
+        salt,
+        STARTING_BALANCE,
+        now
+      )
+      .run();
+    userId = Number(result && result.meta && result.meta.last_row_id);
+  } catch (insertError) {
+    if (/unique/i.test(String(insertError && insertError.message))) {
+      return fail(409, "That username is taken. Pick another one.");
+    }
+    throw insertError;
+  }
+
+  if (!Number.isInteger(userId) || userId < 1) {
+    throw new Error("The user insert did not return a row id.");
+  }
+
+  const token = await createSession(env, userId, now);
+  return json(
+    {
+      token,
+      user: { username, balance: STARTING_BALANCE },
+      recentOpens: [],
+    },
+    { status: 201 }
+  );
+}
+
+async function handleLogin(request, env) {
+  if (request.method !== "POST") {
+    return fail(405, "Method not allowed.", { allow: "POST, OPTIONS" });
+  }
+  const { payload, error } = await readJson(request);
+  if (error) {
+    return error;
+  }
+  if (!gateOk(payload, env)) {
+    return fail(403, "Enter the site password first.");
+  }
+
+  const username =
+    typeof payload.username === "string"
+      ? payload.username.normalize("NFC").trim()
+      : "";
+  const password = typeof payload.password === "string" ? payload.password : "";
+  if (!username || !password) {
+    return fail(400, "Enter your username and password.");
+  }
+
+  const row = await env.DB.prepare(
+    "SELECT id, username, password_hash, password_salt, balance FROM users WHERE username_key = ?"
+  )
+    .bind(username.toLowerCase())
+    .first();
+  if (!row) {
+    return fail(401, "Wrong username or password.");
+  }
+
+  const hash = await hashPassword(password, String(row.password_salt));
+  if (!constantTimeEqual(hash, String(row.password_hash))) {
+    return fail(401, "Wrong username or password.");
+  }
+
+  const user = {
+    id: Number(row.id),
+    username: String(row.username),
+    balance: Number(row.balance),
+  };
+  const now = Date.now();
+  const token = await createSession(env, user.id, now);
+  const recentOpens = await getRecentOpens(env, user.id);
+  return json({
+    token,
+    user: { username: user.username, balance: user.balance },
+    recentOpens,
+  });
+}
+
+async function handleLogout(request, env) {
+  if (request.method !== "POST") {
+    return fail(405, "Method not allowed.", { allow: "POST, OPTIONS" });
+  }
+  const token = bearerToken(request);
+  if (token) {
+    const tokenHash = await sha256Hex(token);
+    await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?")
+      .bind(tokenHash)
+      .run();
+  }
+  return json({ ok: true });
+}
+
+async function handleMe(request, env) {
+  if (request.method !== "GET") {
+    return fail(405, "Method not allowed.", { allow: "GET, OPTIONS" });
+  }
+  const user = await getSessionUser(request, env);
+  if (!user) {
+    return fail(401, "Log in to continue.");
+  }
+  const recentOpens = await getRecentOpens(env, user.id);
+  return json({
+    user: { username: user.username, balance: user.balance },
+    recentOpens,
+  });
+}
+
+/* ---------- Packs ---------- */
+
+function secureRoll() {
+  const range = 10000;
+  const limit = Math.floor(0x100000000 / range) * range;
+  const buffer = new Uint32Array(1);
+  let value = 0;
+  do {
+    crypto.getRandomValues(buffer);
+    value = buffer[0];
+  } while (value >= limit);
+  return value % range;
+}
+
+function pickPayout() {
+  const roll = secureRoll();
+  let total = 0;
+  for (const tier of PACK_TIERS) {
+    total += tier.chance;
+    if (roll < total) {
+      return tier.payout;
+    }
+  }
+  return 0;
+}
+
+async function handleGambleOpen(request, env) {
+  if (request.method !== "POST") {
+    return fail(405, "Method not allowed.", { allow: "POST, OPTIONS" });
+  }
+  const user = await getSessionUser(request, env);
+  if (!user) {
+    return fail(401, "Log in to continue.");
+  }
+
+  const payout = pickPayout();
+  const now = Date.now();
+
+  const debit = await env.DB.prepare(
+    "UPDATE users SET balance = balance - ? + ? WHERE id = ? AND balance >= ? RETURNING balance"
+  )
+    .bind(PACK_COST, payout, user.id, PACK_COST)
+    .all();
+  const row = debit && Array.isArray(debit.results) ? debit.results[0] : null;
+  if (!row) {
+    return fail(400, "Not enough wons. A pack costs ₩515.");
+  }
+  const balance = Number(row.balance);
+
+  let openId = 0;
+  try {
+    const inserted = await env.DB.prepare(
+      "INSERT INTO pack_opens (user_id, cost, payout, created_at) VALUES (?, ?, ?, ?)"
+    )
+      .bind(user.id, PACK_COST, payout, now)
+      .run();
+    openId = Number(inserted && inserted.meta && inserted.meta.last_row_id) || 0;
+  } catch (insertError) {
+    console.error("515 pack history insert failed", insertError);
+  }
+
+  return json({
+    payout,
+    cost: PACK_COST,
+    balance,
+    open: { id: openId, cost: PACK_COST, payout, createdAt: now },
+  });
+}
+
+/* ---------- Chat ---------- */
+
+async function handleGetMessages(url, env) {
   const afterRaw = url.searchParams.get("after");
   let after = 0;
   if (afterRaw !== null) {
@@ -163,10 +673,10 @@ async function handleGet(url, env) {
   const rowsStatement =
     after > 0
       ? env.DB.prepare(
-          "SELECT id, username, body, client, created_at FROM messages WHERE id > ? ORDER BY id ASC LIMIT ?"
+          "SELECT id, username, body, client, created_at, kind, amount FROM messages WHERE id > ? ORDER BY id ASC LIMIT ?"
         ).bind(after, limit)
       : env.DB.prepare(
-          "SELECT id, username, body, client, created_at FROM messages ORDER BY id DESC LIMIT ?"
+          "SELECT id, username, body, client, created_at, kind, amount FROM messages ORDER BY id DESC LIMIT ?"
         ).bind(limit);
 
   const [rowsResult, countResult] = await env.DB.batch([
@@ -184,13 +694,24 @@ async function handleGet(url, env) {
   const rawTotal = countResult && countResult.results && countResult.results[0];
   const total = Number(rawTotal && rawTotal.total);
 
-  const messages = rows.map((row) => ({
-    id: Number(row.id),
-    username: String(row.username),
-    body: String(row.body),
-    client: String(row.client),
-    createdAt: Number(row.created_at),
-  }));
+  const messages = rows.map((row) => {
+    const flexAmount = Number(row.amount);
+    const isFlex =
+      row.kind === "flex" &&
+      row.amount !== null &&
+      row.amount !== undefined &&
+      Number.isInteger(flexAmount) &&
+      flexAmount >= 0;
+    return {
+      id: Number(row.id),
+      username: String(row.username),
+      body: String(row.body),
+      client: String(row.client),
+      createdAt: Number(row.created_at),
+      kind: isFlex ? "flex" : "text",
+      amount: isFlex ? flexAmount : null,
+    };
+  });
 
   return json({
     messages,
@@ -198,47 +719,37 @@ async function handleGet(url, env) {
   });
 }
 
-async function handlePost(request, env) {
-  const declaredBytes = Number(request.headers.get("content-length") || 0);
-  if (declaredBytes > MAX_REQUEST_BYTES) {
-    return fail(413, "That request is too large.");
+async function handlePostMessage(request, env) {
+  const user = await getSessionUser(request, env);
+  if (!user) {
+    return fail(401, "Log in to send messages.");
   }
 
-  const raw = await request.text();
-  if (raw.length > MAX_REQUEST_BYTES) {
-    return fail(413, "That request is too large.");
-  }
-
-  let payload;
-  try {
-    payload = JSON.parse(raw);
-  } catch (error) {
-    return fail(400, "Send a JSON body.");
-  }
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return fail(400, "Send a JSON object.");
-  }
-
-  const username =
-    typeof payload.username === "string"
-      ? payload.username.normalize("NFC").trim()
-      : "";
-  const nameProblem = usernameProblem(username);
-  if (nameProblem) {
-    return fail(400, nameProblem);
-  }
-
-  const body = typeof payload.body === "string" ? cleanBody(payload.body) : "";
-  if (!body) {
-    return fail(400, "Write a message before sending.");
-  }
-  if (body.length > MAX_BODY_LENGTH) {
-    return fail(400, "Messages can have up to 400 characters.");
+  const { payload, error } = await readJson(request);
+  if (error) {
+    return error;
   }
 
   const client = typeof payload.client === "string" ? payload.client.trim() : "";
   if (!CLIENT_RE.test(client)) {
     return fail(400, "This chat client is not valid. Reload the page and try again.");
+  }
+
+  const text = typeof payload.body === "string" ? cleanBody(payload.body) : "";
+  if (!text) {
+    return fail(400, "Write a message before sending.");
+  }
+  if (text.length > MAX_BODY_LENGTH) {
+    return fail(400, "Messages can have up to 400 characters.");
+  }
+
+  let kind = "text";
+  let amount = null;
+  let body = text;
+  if (text.toLowerCase() === "/flex") {
+    kind = "flex";
+    amount = user.balance;
+    body = `FLEXED ${amount}`;
   }
 
   const ipHash = await hashIp(request);
@@ -282,9 +793,9 @@ async function handlePost(request, env) {
   }
 
   const result = await env.DB.prepare(
-    "INSERT INTO messages (username, body, client, ip_hash, created_at) VALUES (?, ?, ?, ?, ?)"
+    "INSERT INTO messages (username, body, client, ip_hash, created_at, kind, amount) VALUES (?, ?, ?, ?, ?, ?, ?)"
   )
-    .bind(username, body, client, ipHash, now)
+    .bind(user.username, body, client, ipHash, now, kind, amount)
     .run();
 
   const id = Number(result && result.meta && result.meta.last_row_id);
@@ -296,10 +807,12 @@ async function handlePost(request, env) {
     {
       message: {
         id,
-        username,
+        username: user.username,
         body,
         client,
         createdAt: now,
+        kind,
+        amount,
       },
     },
     { status: 201 }
@@ -315,7 +828,7 @@ async function handleApi(request, env) {
   }
 
   if (!env.DB) {
-    return fail(503, "The chat database is not available right now.");
+    return fail(503, "The database is not available right now.");
   }
 
   if (pathname === "/api/health") {
@@ -323,17 +836,35 @@ async function handleApi(request, env) {
       return fail(405, "Method not allowed.", { allow: "GET, OPTIONS" });
     }
     await ensureSchema(env.DB);
-    return json({ ok: true });
+    return json({ ok: true, site: "515" });
   }
 
+  await ensureSchema(env.DB);
+
+  if (pathname === "/api/gate") {
+    return handleGate(request, env);
+  }
+  if (pathname === "/api/register") {
+    return handleRegister(request, env);
+  }
+  if (pathname === "/api/login") {
+    return handleLogin(request, env);
+  }
+  if (pathname === "/api/logout") {
+    return handleLogout(request, env);
+  }
+  if (pathname === "/api/me") {
+    return handleMe(request, env);
+  }
+  if (pathname === "/api/gamble/open") {
+    return handleGambleOpen(request, env);
+  }
   if (pathname === "/api/messages") {
     if (request.method === "GET") {
-      await ensureSchema(env.DB);
-      return handleGet(url, env);
+      return handleGetMessages(url, env);
     }
     if (request.method === "POST") {
-      await ensureSchema(env.DB);
-      return handlePost(request, env);
+      return handlePostMessage(request, env);
     }
     return fail(405, "Method not allowed.", { allow: "GET, POST, OPTIONS" });
   }
@@ -349,8 +880,8 @@ export default {
       try {
         return await handleApi(request, env);
       } catch (error) {
-        console.error("cmd-chat api error", error);
-        return fail(500, "The chat server had a problem. Try again in a moment.");
+        console.error("515 api error", error);
+        return fail(500, "The server had a problem. Try again in a moment.");
       }
     }
 

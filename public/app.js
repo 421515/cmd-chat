@@ -1,9 +1,10 @@
-/* cmd://chat — command prompt flow and shared main chat */
+/* 515 - site gate, accounts, chat, wons and packs */
+
 (() => {
   "use strict";
 
   const USERNAME_RE = /^[\p{L}\p{N}][\p{L}\p{N}_.-]{1,19}$/u;
-  const CLIENT_RE = /^[A-Za-z0-9-]{8,64}$/;
+  const CLIENT_RE = /^[A-Za-z0-9_-]{8,64}$/;
   const RESERVED_NAMES = new Set([
     "admin",
     "administrator",
@@ -13,17 +14,23 @@
     "server",
     "cmd",
     "cmdchat",
+    "root",
+    "owner",
+    "515",
   ]);
 
   const MAX_USERNAME = 20;
+  const MIN_PASSWORD = 6;
+  const MAX_PASSWORD = 72;
   const MAX_MESSAGE = 400;
+  const PACK_COST = 515;
   const POLL_MS = 1200;
   const RETRY_MS = 2500;
   const REQUEST_TIMEOUT_MS = 9000;
 
-  const BOOT_PROMPT = "C:\\Users\\guest>";
-  const SIGNUP_PROMPT = "C:\\chat\\signup>";
-  const CHAT_PROMPT = "C:\\chat\\main>";
+  const TOKEN_KEY = "site515.token";
+  const CLIENT_KEY = "site515.clientId";
+  const TABS = ["chat", "about", "gamble"];
 
   const rawConfig = window.CMD_CHAT_CONFIG || {};
   const API_BASE =
@@ -31,14 +38,17 @@
       ? rawConfig.apiBase.trim().replace(/\/+$/, "")
       : "";
 
+  const wonFormatter = new Intl.NumberFormat("en-US");
   const timeFormatter = new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
     minute: "2-digit",
   });
-  const motionQuery =
-    typeof window.matchMedia === "function"
-      ? window.matchMedia("(prefers-reduced-motion: reduce)")
-      : { matches: false };
+  const openTimeFormatter = new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 
   class ApiError extends Error {
     constructor(message, status) {
@@ -54,18 +64,37 @@
 
   const els = {
     app: byId("app"),
-    consoleView: byId("view-console"),
-    consoleLog: byId("console-log"),
-    commandForm: byId("command-form"),
-    commandPrompt: byId("command-prompt"),
-    commandInput: byId("command-input"),
-    bootHint: byId("boot-hint"),
-    signupHint: byId("signup-hint"),
-    chatView: byId("view-chat"),
+    bootView: byId("view-boot"),
+    gateView: byId("view-gate"),
+    gateForm: byId("gate-form"),
+    gateInput: byId("gate-input"),
+    gateSubmit: byId("gate-submit"),
+    gateError: byId("gate-error"),
+    authView: byId("view-auth"),
+    authTabLogin: byId("auth-tab-login"),
+    authTabRegister: byId("auth-tab-register"),
+    authForm: byId("auth-form"),
+    authUsername: byId("auth-username"),
+    authPassword: byId("auth-password"),
+    authConfirmField: byId("auth-confirm-field"),
+    authConfirm: byId("auth-confirm"),
+    authHelp: byId("auth-help"),
+    authError: byId("auth-error"),
+    authSubmit: byId("auth-submit"),
+    authBack: byId("auth-back"),
+    siteView: byId("view-site"),
+    walletAmount: byId("wallet-amount"),
+    currentUsername: byId("current-username"),
+    logoutButton: byId("logout-button"),
+    sideTabs: Array.from(document.querySelectorAll(".side-tab")),
+    chatUnread: byId("chat-unread"),
+    panels: {
+      chat: byId("tab-chat"),
+      about: byId("tab-about"),
+      gamble: byId("tab-gamble"),
+    },
     livePill: byId("live-pill"),
     liveLabel: byId("live-label"),
-    leaveButton: byId("leave-button"),
-    currentUsername: byId("current-username"),
     messageCount: byId("message-count"),
     messageFeed: byId("message-feed"),
     emptyState: byId("empty-state"),
@@ -73,13 +102,17 @@
     emptyText: byId("empty-text"),
     newMessagesButton: byId("new-messages-button"),
     messageForm: byId("message-form"),
-    composerPrompt: byId("composer-prompt"),
     messageInput: byId("message-input"),
     charCount: byId("char-count"),
     sendButton: byId("send-button"),
     sendLabel: byId("send-label"),
     composerError: byId("composer-error"),
     messageTemplate: byId("message-template"),
+    gambleBalance: byId("gamble-balance"),
+    openPackButton: byId("open-pack-button"),
+    packResult: byId("pack-result"),
+    gambleError: byId("gamble-error"),
+    packHistory: byId("pack-history"),
   };
 
   function createId() {
@@ -101,74 +134,222 @@
 
   function getClientId() {
     try {
-      const existing = window.localStorage.getItem("cmdchat.clientId");
+      const existing = window.localStorage.getItem(CLIENT_KEY);
       if (existing && CLIENT_RE.test(existing)) {
         return existing;
       }
       const id = createId();
-      window.localStorage.setItem("cmdchat.clientId", id);
+      window.localStorage.setItem(CLIENT_KEY, id);
       return id;
     } catch (error) {
       return createId();
     }
   }
 
+  function readStoredToken() {
+    try {
+      const token = window.localStorage.getItem(TOKEN_KEY);
+      return typeof token === "string" && /^[a-f0-9]{64}$/i.test(token)
+        ? token
+        : "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function storeToken(token) {
+    try {
+      if (token) {
+        window.localStorage.setItem(TOKEN_KEY, token);
+      } else {
+        window.localStorage.removeItem(TOKEN_KEY);
+      }
+    } catch (error) {
+      // A blocked storage area only means the login will not survive a reload.
+    }
+  }
+
   const state = {
-    view: "boot",
-    username: "",
+    screen: "boot",
+    authMode: "login",
+    tab: "chat",
+    token: "",
+    gatePassword: "",
+    user: null,
+    recentOpens: [],
     clientId: getClientId(),
+    generation: 0,
     messages: new Map(),
     elements: new Map(),
     lastId: 0,
     total: 0,
     hasLoadedOnce: false,
     online: "connecting",
-    generation: 0,
     pollInFlight: false,
     pollTimer: 0,
     unread: 0,
     sending: false,
+    openingPack: false,
   };
 
-  function scrollBehavior() {
-    return motionQuery.matches ? "auto" : "smooth";
+  function formatWon(value) {
+    const number = Number(value);
+    const amount =
+      Number.isFinite(number) && number > 0 ? Math.round(number) : 0;
+    return `₩${wonFormatter.format(amount)}`;
   }
 
-  function isValidMessage(value) {
-    return Boolean(value) &&
-      Number.isInteger(value.id) &&
-      value.id > 0 &&
+  function isValidUser(value) {
+    return (
+      Boolean(value) &&
       typeof value.username === "string" &&
       value.username.length > 0 &&
-      value.username.length <= 40 &&
-      typeof value.body === "string" &&
-      value.body.length > 0 &&
-      value.body.length <= MAX_MESSAGE &&
-      typeof value.client === "string" &&
-      value.client.length > 0 &&
-      typeof value.createdAt === "number" &&
-      Number.isFinite(value.createdAt) &&
-      value.createdAt > 0 &&
-      value.createdAt < 8640000000000000;
+      value.username.length <= MAX_USERNAME &&
+      Number.isInteger(value.balance) &&
+      value.balance >= 0
+    );
+  }
+
+  function normalizeOpen(value) {
+    if (!value || typeof value !== "object") {
+      return null;
+    }
+    const id = Number(value.id);
+    const cost = Number(value.cost);
+    const payout = Number(value.payout);
+    const createdAt = Number(value.createdAt);
+    if (
+      !Number.isInteger(id) ||
+      id < 0 ||
+      !Number.isInteger(cost) ||
+      cost < 0 ||
+      !Number.isInteger(payout) ||
+      payout < 0 ||
+      !Number.isFinite(createdAt) ||
+      createdAt <= 0
+    ) {
+      return null;
+    }
+    return { id, cost, payout, createdAt };
+  }
+
+  function normalizeRecentOpens(value) {
+    if (!Array.isArray(value)) {
+      return [];
+    }
+    return value
+      .map(normalizeOpen)
+      .filter(Boolean)
+      .slice(0, 10);
+  }
+
+  function normalizeMessage(value) {
+    if (!value || typeof value !== "object") {
+      return null;
+    }
+    const id = value.id;
+    if (!Number.isInteger(id) || id < 1) {
+      return null;
+    }
+    if (
+      typeof value.username !== "string" ||
+      value.username.length < 1 ||
+      value.username.length > 40
+    ) {
+      return null;
+    }
+    if (
+      typeof value.body !== "string" ||
+      value.body.length < 1 ||
+      value.body.length > MAX_MESSAGE
+    ) {
+      return null;
+    }
+    if (typeof value.client !== "string" || value.client.length < 1) {
+      return null;
+    }
+    if (
+      typeof value.createdAt !== "number" ||
+      !Number.isFinite(value.createdAt) ||
+      value.createdAt <= 0 ||
+      value.createdAt >= 8640000000000000
+    ) {
+      return null;
+    }
+
+    const kind = value.kind === "flex" ? "flex" : "text";
+    let amount = null;
+    if (kind === "flex") {
+      if (!Number.isInteger(value.amount) || value.amount < 0) {
+        return null;
+      }
+      amount = value.amount;
+    }
+
+    return {
+      id,
+      username: value.username,
+      body: value.body,
+      client: value.client,
+      createdAt: value.createdAt,
+      kind,
+      amount,
+    };
+  }
+
+  function usernameProblem(name) {
+    const length = Array.from(name).length;
+    if (length < 2) {
+      return "Usernames need at least 2 characters.";
+    }
+    if (length > MAX_USERNAME) {
+      return "Usernames can have at most 20 characters.";
+    }
+    if (!USERNAME_RE.test(name)) {
+      return "Start with a letter or number. Then use letters, numbers, _ . - only.";
+    }
+    if (RESERVED_NAMES.has(name.toLowerCase())) {
+      return "That username is reserved. Pick another one.";
+    }
+    return "";
+  }
+
+  function passwordProblem(password) {
+    const length = Array.from(password).length;
+    if (length < MIN_PASSWORD) {
+      return "Passwords need at least 6 characters.";
+    }
+    if (length > MAX_PASSWORD) {
+      return "Passwords can have at most 72 characters.";
+    }
+    return "";
   }
 
   async function api(path, options = {}) {
+    const { auth = true, headers: rawHeaders, ...fetchOptions } = options;
+    const headers = new Headers(rawHeaders || {});
+    if (auth && state.token) {
+      headers.set("Authorization", `Bearer ${state.token}`);
+    }
+
     const controller = new AbortController();
     const timer = window.setTimeout(
       () => controller.abort(),
       REQUEST_TIMEOUT_MS
     );
+
     try {
       let response;
       try {
         response = await fetch(API_BASE + path, {
-          ...options,
+          ...fetchOptions,
+          headers,
           cache: "no-store",
-          credentials: "omit",
+          credentials: "same-origin",
           signal: controller.signal,
         });
       } catch (error) {
-        throw new ApiError("The chat server is not responding.", 0);
+        throw new ApiError("The server is not responding. Try again.", 0);
       }
 
       let data = null;
@@ -183,12 +364,12 @@
         const message =
           data && typeof data.error === "string"
             ? data.error
-            : `The chat server returned an error (${response.status}).`;
+            : `The server returned an error (${response.status}).`;
         throw new ApiError(message, response.status);
       }
 
       if (!data || typeof data !== "object") {
-        throw new ApiError("The chat server sent an invalid reply.", 502);
+        throw new ApiError("The server sent an invalid reply.", 502);
       }
       return data;
     } finally {
@@ -196,314 +377,495 @@
     }
   }
 
-  /* ---------- Console helpers ---------- */
+  /* ---------- Simple screen helpers ---------- */
 
-  function appendEcho(promptText, text) {
-    const line = document.createElement("p");
-    line.className = "console-line console-echo";
-    const prompt = document.createElement("span");
-    prompt.className = "echo-prompt";
-    prompt.textContent = promptText;
-    line.append(prompt, document.createTextNode(` ${text}`));
-    els.consoleLog.append(line);
+  function setFormMessage(element, message) {
+    element.textContent = message || "";
+    element.hidden = !message;
   }
 
-  function appendLine(text, className) {
-    const line = document.createElement("p");
-    line.className = `console-line${className ? ` ${className}` : ""}`;
-    line.textContent = text;
-    els.consoleLog.append(line);
-    return line;
+  function hideAllViews() {
+    els.bootView.hidden = true;
+    els.gateView.hidden = true;
+    els.authView.hidden = true;
+    els.siteView.hidden = true;
   }
 
-  function appendError(text) {
-    return appendLine(`[!] ${text}`, "console-error");
+  function showBoot() {
+    state.screen = "boot";
+    els.app.dataset.view = "boot";
+    hideAllViews();
+    els.bootView.hidden = false;
+    document.title = "515";
   }
 
-  function appendBlock({ kicker, title, lines = [], commands = null }) {
-    const block = document.createElement("div");
-    block.className = "console-block";
-
-    if (kicker) {
-      const kickerLine = document.createElement("p");
-      kickerLine.className = "console-kicker";
-      kickerLine.textContent = kicker;
-      block.append(kickerLine);
+  function showGate(message = "", options = {}) {
+    state.screen = "gate";
+    els.app.dataset.view = "gate";
+    state.gatePassword = "";
+    state.user = null;
+    state.recentOpens = [];
+    if (!options.keepToken) {
+      state.token = "";
+      storeToken("");
     }
-
-    if (title) {
-      const titleLine = document.createElement("p");
-      titleLine.className = "console-title";
-      titleLine.textContent = title;
-      block.append(titleLine);
-    }
-
-    for (const line of lines) {
-      const copy = document.createElement("p");
-      copy.className = "console-copy";
-      copy.textContent = line;
-      block.append(copy);
-    }
-
-    if (commands) {
-      const list = document.createElement("dl");
-      list.className = "command-list";
-      for (const [command, description] of commands) {
-        const term = document.createElement("dt");
-        term.textContent = command;
-        const detail = document.createElement("dd");
-        detail.textContent = description;
-        list.append(term, detail);
-      }
-      block.append(list);
-    }
-
-    els.consoleLog.append(block);
-  }
-
-  function scrollCommandIntoView() {
+    resetChatState();
+    hideAllViews();
+    els.gateView.hidden = false;
+    document.title = "515";
+    setFormMessage(els.gateError, message);
+    els.gateInput.value = "";
+    els.gateInput.readOnly = false;
+    els.gateSubmit.disabled = false;
+    els.gateSubmit.textContent = "enter";
     window.requestAnimationFrame(() => {
-      els.commandInput.scrollIntoView({ block: "nearest" });
+      els.gateInput.focus({ preventScroll: true });
     });
   }
 
-  function focusCommandInput() {
-    els.commandInput.focus({ preventScroll: true });
-  }
-
-  function showConsoleMode(mode) {
-    const isSignup = mode === "signup";
-    els.commandPrompt.textContent = isSignup ? SIGNUP_PROMPT : BOOT_PROMPT;
-    els.commandInput.placeholder = isSignup ? "username" : "type a command...";
-    els.commandInput.maxLength = isSignup ? MAX_USERNAME : 80;
-    els.commandInput.setAttribute(
-      "aria-label",
-      isSignup ? "Choose a username" : "Enter a command"
+  function setAuthMode(mode) {
+    const register = mode === "register";
+    state.authMode = register ? "register" : "login";
+    els.authTabLogin.classList.toggle("is-active", !register);
+    els.authTabRegister.classList.toggle("is-active", register);
+    els.authTabLogin.setAttribute("aria-pressed", String(!register));
+    els.authTabRegister.setAttribute("aria-pressed", String(register));
+    els.authConfirmField.hidden = !register;
+    els.authHelp.textContent = register
+      ? "2 to 20 characters. Start with a letter or number. Letters, numbers, _ . - only. Password: 6+ characters."
+      : "Use the username and password for your 515 account.";
+    els.authPassword.setAttribute(
+      "autocomplete",
+      register ? "new-password" : "current-password"
     );
-    els.commandInput.setAttribute(
-      "aria-describedby",
-      isSignup ? "signup-hint" : "boot-hint"
-    );
-    els.bootHint.hidden = isSignup;
-    els.signupHint.hidden = !isSignup;
   }
 
-  function usernameProblem(name) {
-    const length = Array.from(name).length;
-    if (length < 2) {
-      return "Usernames need at least 2 characters. Try again.";
-    }
-    if (length > MAX_USERNAME) {
-      return "Usernames can have at most 20 characters. Try again.";
-    }
-    if (!USERNAME_RE.test(name)) {
-      return "Start with a letter or number. Then use letters, numbers, _ . - only. Try again.";
-    }
-    if (RESERVED_NAMES.has(name.toLowerCase())) {
-      return "That username is reserved. Pick another one.";
-    }
-    return "";
+  function setAuthBusy(busy) {
+    els.authSubmit.disabled = busy;
+    els.authTabLogin.disabled = busy;
+    els.authTabRegister.disabled = busy;
+    els.authBack.disabled = busy;
+    els.authSubmit.textContent = busy
+      ? state.authMode === "register"
+        ? "Creating..."
+        : "Logging in..."
+      : state.authMode === "register"
+        ? "Create account"
+        : "Log in";
   }
 
-  function beginSignup() {
-    state.view = "signup";
-    els.app.dataset.view = "signup";
-    appendBlock({
-      kicker: "main chat · #main",
-      title: "Choose a username.",
-      lines: [
-        "Pick a display name to join the public room.",
-        "Your username is only a label. No account or password is needed.",
-      ],
+  function showAuth(mode = "login", message = "") {
+    state.screen = "auth";
+    els.app.dataset.view = "auth";
+    hideAllViews();
+    els.authView.hidden = false;
+    document.title = "515 // log in";
+    setAuthMode(mode);
+    els.authUsername.value = "";
+    els.authPassword.value = "";
+    els.authConfirm.value = "";
+    setAuthBusy(false);
+    setFormMessage(els.authError, message);
+    window.requestAnimationFrame(() => {
+      els.authUsername.focus({ preventScroll: true });
     });
-    showConsoleMode("signup");
-    els.commandInput.value = "";
-    scrollCommandIntoView();
-    focusCommandInput();
   }
 
-  function handleCommandSubmit(event) {
+  async function handleGateSubmit(event) {
     event.preventDefault();
-    if (state.view === "chat") {
+    if (state.screen !== "gate" || els.gateSubmit.disabled) {
       return;
     }
 
-    const raw = els.commandInput.value.replace(/\s+/g, " ").trim();
-    if (!raw) {
+    const password = els.gateInput.value;
+    if (!password) {
+      setFormMessage(els.gateError, "Type the password.");
+      els.gateInput.focus({ preventScroll: true });
       return;
     }
 
-    if (state.view === "signup") {
-      els.commandInput.value = "";
-      appendEcho(SIGNUP_PROMPT, raw);
-      const problem = usernameProblem(raw);
-      if (problem) {
-        appendError(problem);
-        scrollCommandIntoView();
-        focusCommandInput();
+    setFormMessage(els.gateError, "");
+    els.gateSubmit.disabled = true;
+    els.gateSubmit.textContent = "checking...";
+    els.gateInput.readOnly = true;
+
+    try {
+      await api("/api/gate", {
+        method: "POST",
+        auth: false,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      state.gatePassword = password;
+      els.gateInput.value = "";
+      showAuth("login");
+    } catch (error) {
+      setFormMessage(
+        els.gateError,
+        error instanceof ApiError
+          ? error.message
+          : "Something went wrong. Try again."
+      );
+      els.gateInput.readOnly = false;
+      els.gateInput.select();
+    } finally {
+      els.gateSubmit.disabled = false;
+      els.gateSubmit.textContent = "enter";
+      els.gateInput.readOnly = false;
+    }
+  }
+
+  function handleAuthModeChange(mode) {
+    if (els.authSubmit.disabled || state.authMode === mode) {
+      return;
+    }
+    setAuthMode(mode);
+    els.authPassword.value = "";
+    els.authConfirm.value = "";
+    setFormMessage(els.authError, "");
+    els.authUsername.focus({ preventScroll: true });
+  }
+
+  async function handleAuthSubmit(event) {
+    event.preventDefault();
+    if (state.screen !== "auth" || els.authSubmit.disabled) {
+      return;
+    }
+
+    const register = state.authMode === "register";
+    const username = els.authUsername.value.normalize("NFC").trim();
+    const password = els.authPassword.value;
+    const confirm = els.authConfirm.value;
+
+    if (!username) {
+      setFormMessage(els.authError, "Type your username.");
+      els.authUsername.focus({ preventScroll: true });
+      return;
+    }
+    if (!password) {
+      setFormMessage(els.authError, "Type your password.");
+      els.authPassword.focus({ preventScroll: true });
+      return;
+    }
+    if (register) {
+      const nameProblem = usernameProblem(username);
+      if (nameProblem) {
+        setFormMessage(els.authError, nameProblem);
+        els.authUsername.focus({ preventScroll: true });
         return;
       }
-      enterChat(raw);
-      return;
+      const passProblem = passwordProblem(password);
+      if (passProblem) {
+        setFormMessage(els.authError, passProblem);
+        els.authPassword.focus({ preventScroll: true });
+        return;
+      }
+      if (password !== confirm) {
+        setFormMessage(els.authError, "The passwords do not match.");
+        els.authConfirm.focus({ preventScroll: true });
+        return;
+      }
     }
 
-    const command = raw.toLowerCase();
-    els.commandInput.value = "";
-    appendEcho(BOOT_PROMPT, raw);
+    setFormMessage(els.authError, "");
+    setAuthBusy(true);
 
-    if (
-      command === "enter chat" ||
-      command === "enterchat" ||
-      command === "chat"
-    ) {
-      beginSignup();
-      return;
-    }
+    try {
+      const data = await api(register ? "/api/register" : "/api/login", {
+        method: "POST",
+        auth: false,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          gate: state.gatePassword,
+          username,
+          password,
+        }),
+      });
 
-    if (command === "enter") {
-      appendLine(
-        'Add "chat" to that command: type "enter chat" and press Enter.'
+      if (
+        typeof data.token !== "string" ||
+        !/^[a-f0-9]{64}$/i.test(data.token) ||
+        !isValidUser(data.user)
+      ) {
+        throw new ApiError("The server sent an invalid reply.", 502);
+      }
+
+      state.gatePassword = "";
+      enterSite({
+        token: data.token,
+        user: data.user,
+        recentOpens: data.recentOpens,
+      });
+    } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.status === 403 &&
+        /site password/i.test(error.message)
+      ) {
+        showGate("Enter the site password again.");
+        return;
+      }
+      setFormMessage(
+        els.authError,
+        error instanceof ApiError
+          ? error.message
+          : "Something went wrong. Try again."
       );
-    } else if (command === "help") {
-      appendBlock({
-        kicker: "commands",
-        title: "What you can type",
-        commands: [
-          ["enter chat", "Join the public main chat"],
-          ["clear", "Clear this screen"],
-          ["help", "Show this list"],
-          ["about", "What this terminal is"],
-        ],
-      });
-    } else if (command === "clear" || command === "cls") {
-      els.consoleLog.replaceChildren();
-      focusCommandInput();
+      els.authPassword.value = "";
+      els.authConfirm.value = "";
+      els.authPassword.focus({ preventScroll: true });
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+
+  /* ---------- Site, wons and tabs ---------- */
+
+  function renderGambleButton() {
+    if (state.openingPack) {
+      els.openPackButton.disabled = true;
+      els.openPackButton.textContent = "Opening...";
       return;
-    } else if (command === "about") {
-      appendBlock({
-        kicker: "about",
-        title: "A public room in a command prompt.",
-        lines: [
-          'Type "enter chat" to pick a username and join #main.',
-          "Every message in #main is visible to everyone. There are no private messages and no accounts.",
-          "Your username is only a display name. Anyone can choose any name.",
-        ],
-      });
+    }
+    if (!state.user || state.user.balance < PACK_COST) {
+      els.openPackButton.disabled = true;
+      els.openPackButton.textContent = "Not enough wons (need ₩515)";
     } else {
-      const shown = raw.length > 40 ? `${raw.slice(0, 40)}...` : raw;
-      appendError(
-        `"${shown}" is not recognized as a command. Type "enter chat" to join, or "help" for commands.`
-      );
+      els.openPackButton.disabled = false;
+      els.openPackButton.textContent = "Open pack (-₩515)";
     }
-
-    scrollCommandIntoView();
-    focusCommandInput();
   }
 
-  /* ---------- Chat lifecycle ---------- */
-
-  function enterChat(username) {
-    const generation = state.generation + 1;
-    state.generation = generation;
-    window.clearTimeout(state.pollTimer);
-    state.pollTimer = 0;
-    state.pollInFlight = false;
-
-    state.view = "chat";
-    state.username = username;
-    state.messages.clear();
-    state.elements.clear();
-    state.lastId = 0;
-    state.total = 0;
-    state.hasLoadedOnce = false;
-    state.online = "connecting";
-    state.unread = 0;
-    state.sending = false;
-
-    els.messageFeed.replaceChildren();
-    els.messageFeed.scrollTop = 0;
-    hideComposerError();
-    els.messageInput.value = "";
-    resizeComposer();
-    updateComposerState();
-    setUnread(0);
-    setOnline("connecting", { refreshEmpty: false });
-    updateMessageCount();
-    updateEmptyState();
-
-    els.currentUsername.textContent = username;
-    els.composerPrompt.textContent = `${username}@main>`;
-    els.app.dataset.view = "chat";
-    els.consoleView.hidden = true;
-    els.chatView.hidden = false;
-    document.title = `MAIN CHAT · ${username}`;
-
-    els.consoleLog.replaceChildren();
-    els.commandInput.value = "";
-    showConsoleMode("boot");
-
-    els.messageInput.focus({ preventScroll: true });
-    pollMessages(generation);
+  function updateAccountUi() {
+    const balance = state.user ? state.user.balance : 0;
+    els.walletAmount.textContent = formatWon(balance);
+    els.currentUsername.textContent = state.user ? state.user.username : "";
+    els.gambleBalance.textContent = formatWon(balance);
+    renderGambleButton();
   }
 
-  function leaveChat() {
-    if (state.view !== "chat") {
-      return;
-    }
+  function enterSite(data) {
+    state.token = data.token || state.token;
+    storeToken(state.token);
+    state.user = { username: data.user.username, balance: data.user.balance };
+    state.recentOpens = normalizeRecentOpens(data.recentOpens);
+    state.screen = "site";
+    els.app.dataset.view = "site";
+    hideAllViews();
+    els.siteView.hidden = false;
+    updateAccountUi();
+    renderPackHistory();
+    setTab("chat");
+    resetChatState();
+    document.title = "515 // chat";
+    pollMessages(state.generation);
+  }
 
-    const previousName = state.username;
+  function handleLogout() {
+    if (state.token) {
+      api("/api/logout", { method: "POST" }).catch(() => {});
+    }
+    showGate();
+  }
+
+  function expireSession(message) {
+    showGate(message);
+  }
+
+  function setTab(tab) {
+    if (!TABS.includes(tab)) {
+      tab = "chat";
+    }
+    state.tab = tab;
+    for (const button of els.sideTabs) {
+      const active = button.dataset.tab === tab;
+      button.classList.toggle("is-active", active);
+      if (active) {
+        button.setAttribute("aria-current", "page");
+      } else {
+        button.removeAttribute("aria-current");
+      }
+    }
+    for (const name of TABS) {
+      els.panels[name].hidden = name !== tab;
+    }
+    document.title = tab === "chat" ? "515 // chat" : `515 // ${tab}`;
+    if (tab === "chat") {
+      setUnread(0);
+      window.requestAnimationFrame(() => {
+        if (state.screen === "site" && state.tab === "chat") {
+          scrollToBottom();
+        }
+      });
+    }
+  }
+
+  function resetChatState() {
     state.generation += 1;
     window.clearTimeout(state.pollTimer);
     state.pollTimer = 0;
     state.pollInFlight = false;
-
-    state.view = "boot";
-    state.username = "";
+    state.sending = false;
+    state.unread = 0;
     state.messages.clear();
     state.elements.clear();
     state.lastId = 0;
     state.total = 0;
     state.hasLoadedOnce = false;
     state.online = "connecting";
-    state.unread = 0;
-    state.sending = false;
-
-    els.chatView.hidden = true;
-    els.consoleView.hidden = false;
-    els.app.dataset.view = "boot";
-    document.title = "cmd://main chat";
 
     els.messageFeed.replaceChildren();
+    els.messageFeed.scrollTop = 0;
     els.messageInput.value = "";
+    els.sendButton.setAttribute("aria-busy", "false");
+    els.sendLabel.textContent = "SEND";
     hideComposerError();
+    resizeComposer();
     setUnread(0);
-
-    els.consoleLog.replaceChildren();
-    appendEcho(CHAT_PROMPT, "leave");
-    appendLine(
-      `Left the main chat${previousName ? ` (${previousName})` : ""}. Type "enter chat" to join again.`
-    );
-    showConsoleMode("boot");
-    els.commandInput.value = "";
-    scrollCommandIntoView();
-    focusCommandInput();
+    setOnline("connecting", { refreshEmpty: false });
+    updateMessageCount();
+    updateEmptyState();
+    updateComposerState();
+    hideGambleMessages();
+    state.openingPack = false;
+    renderGambleButton();
   }
+
+  /* ---------- Gamble ---------- */
+
+  function hideGambleError() {
+    setFormMessage(els.gambleError, "");
+  }
+
+  function showGambleError(message) {
+    setFormMessage(els.gambleError, message);
+  }
+
+  function hideGambleMessages() {
+    hideGambleError();
+    els.packResult.hidden = true;
+    els.packResult.textContent = "";
+    els.packResult.removeAttribute("data-outcome");
+  }
+
+  function renderPackHistory() {
+    els.packHistory.replaceChildren();
+    if (!state.recentOpens.length) {
+      const empty = document.createElement("li");
+      empty.className = "pack-history-empty";
+      empty.textContent = "No packs opened yet.";
+      els.packHistory.append(empty);
+      return;
+    }
+    for (const open of state.recentOpens) {
+      const item = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = "515 pack";
+      const payout = document.createElement("span");
+      payout.className = `history-payout${open.payout === 0 ? " is-zero" : ""}`;
+      payout.textContent = `+${formatWon(open.payout)}`;
+      const date = document.createElement("span");
+      date.className = "history-date";
+      date.textContent = openTimeFormatter.format(new Date(open.createdAt));
+      item.append(name, payout, date);
+      els.packHistory.append(item);
+    }
+  }
+
+  function showPackResult(payout, balance) {
+    const difference = payout - PACK_COST;
+    let outcome = "loss";
+    if (payout > PACK_COST) {
+      outcome = "win";
+    } else if (payout === PACK_COST) {
+      outcome = "even";
+    }
+
+    const headline =
+      payout === 0 ? "Empty pack. You got ₩0." : `You got ${formatWon(payout)}!`;
+    let detail = `You lost ${formatWon(-difference)}.`;
+    if (difference > 0) {
+      detail = `You won ${formatWon(difference)}.`;
+    } else if (difference === 0) {
+      detail = "You broke even.";
+    }
+
+    const title = document.createElement("b");
+    title.textContent = headline;
+    const copy = document.createElement("span");
+    copy.textContent = `${detail} Your balance is ${formatWon(balance)}.`;
+    els.packResult.replaceChildren(title, copy);
+    els.packResult.dataset.outcome = outcome;
+    els.packResult.hidden = false;
+  }
+
+  async function handleOpenPack() {
+    if (state.screen !== "site" || state.openingPack || !state.user) {
+      return;
+    }
+    if (state.user.balance < PACK_COST) {
+      showGambleError("Not enough wons. A pack costs ₩515.");
+      return;
+    }
+
+    state.openingPack = true;
+    hideGambleMessages();
+    renderGambleButton();
+
+    try {
+      const data = await api("/api/gamble/open", { method: "POST" });
+      if (
+        !data ||
+        !Number.isInteger(data.balance) ||
+        data.balance < 0 ||
+        !Number.isInteger(data.payout) ||
+        data.payout < 0
+      ) {
+        throw new ApiError("The server sent an invalid reply.", 502);
+      }
+
+      state.user.balance = data.balance;
+      const open = normalizeOpen(data.open);
+      if (open) {
+        state.recentOpens.unshift(open);
+        state.recentOpens = state.recentOpens.slice(0, 10);
+      }
+
+      updateAccountUi();
+      renderPackHistory();
+      showPackResult(data.payout, data.balance);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        expireSession("Your session ended. Enter the site password again.");
+        return;
+      }
+      showGambleError(
+        error instanceof ApiError
+          ? error.message
+          : "Something went wrong. Try again."
+      );
+    } finally {
+      state.openingPack = false;
+      renderGambleButton();
+    }
+  }
+
+  /* ---------- Chat status and polling ---------- */
 
   function setOnline(status, options = {}) {
     state.online = status;
     els.livePill.classList.toggle("is-live", status === "live");
     els.livePill.classList.toggle("is-offline", status === "offline");
-    els.livePill.classList.toggle("is-connecting", status === "connecting");
 
     if (status === "live") {
       els.liveLabel.textContent = "LIVE";
-      els.livePill.title = "Connected to the chat server";
+      els.livePill.title = "Connected to the server";
     } else if (status === "offline") {
-      els.liveLabel.textContent = "OFFLINE · RETRYING";
-      els.livePill.title = "Cannot reach the chat server. Retrying.";
+      els.liveLabel.textContent = "OFFLINE - RETRYING";
+      els.livePill.title = "Cannot reach the server. Retrying.";
     } else {
       els.liveLabel.textContent = "CONNECTING";
-      els.livePill.title = "Connecting to the chat server";
+      els.livePill.title = "Connecting to the server";
     }
 
     if (options.refreshEmpty !== false) {
@@ -512,10 +874,9 @@
   }
 
   function updateEmptyState() {
-    if (state.view !== "chat") {
+    if (state.screen !== "site") {
       return;
     }
-
     if (state.messages.size > 0) {
       els.emptyState.hidden = true;
       return;
@@ -525,37 +886,40 @@
     if (state.online === "offline") {
       els.emptyTitle.textContent = state.hasLoadedOnce
         ? "[ offline ]"
-        : "[ cannot reach the chat server ]";
+        : "[ cannot reach the server ]";
       els.emptyText.textContent = state.hasLoadedOnce
         ? "Reconnecting..."
-        : "Retrying every few seconds.";
+        : "Trying again in a few seconds.";
     } else if (state.online === "live" && state.hasLoadedOnce) {
       els.emptyTitle.textContent = "[ no messages yet ]";
       els.emptyText.textContent = "Be the first to say something below.";
     } else {
-      els.emptyTitle.textContent = "[ connecting to main chat... ]";
-      els.emptyText.textContent = "Fetching the latest messages.";
+      els.emptyTitle.textContent = "[ connecting to chat... ]";
+      els.emptyText.textContent = "Getting the latest messages.";
     }
   }
 
   function updateMessageCount() {
     const count = Math.max(state.total, state.messages.size);
     els.messageCount.textContent =
-      count === 1 ? "1 message" : `${count.toLocaleString()} messages`;
+      count === 1 ? "1 message" : `${count.toLocaleString("en-US")} messages`;
   }
 
   function setUnread(count) {
-    state.unread = Math.max(0, count);
-    if (state.unread === 0) {
+    const next = Math.max(0, Math.floor(Number(count)) || 0);
+    state.unread = next;
+    els.chatUnread.hidden = next === 0;
+    els.chatUnread.textContent = next > 99 ? "99+" : String(next);
+    if (next === 0) {
       els.newMessagesButton.hidden = true;
       return;
     }
-    els.newMessagesButton.hidden = false;
-    els.newMessagesButton.textContent = `↓ ${state.unread} new message${state.unread === 1 ? "" : "s"}`;
+    els.newMessagesButton.hidden = state.tab !== "chat";
+    els.newMessagesButton.textContent = `${next} new message${next === 1 ? "" : "s"}`;
   }
 
   function schedulePoll(generation, delay) {
-    if (generation !== state.generation || state.view !== "chat") {
+    if (generation !== state.generation || state.screen !== "site") {
       return;
     }
     window.clearTimeout(state.pollTimer);
@@ -571,7 +935,7 @@
   async function pollMessages(generation) {
     if (
       generation !== state.generation ||
-      state.view !== "chat" ||
+      state.screen !== "site" ||
       state.pollInFlight
     ) {
       return;
@@ -586,11 +950,12 @@
         return;
       }
       if (!Array.isArray(data.messages)) {
-        throw new ApiError("The chat server sent an invalid reply.", 502);
+        throw new ApiError("The server sent an invalid reply.", 502);
       }
 
       const incoming = data.messages
-        .filter(isValidMessage)
+        .map(normalizeMessage)
+        .filter(Boolean)
         .sort((a, b) => a.id - b.id);
 
       const isInitial = !state.hasLoadedOnce;
@@ -605,7 +970,7 @@
 
       let added = 0;
       for (const message of fresh) {
-        if (addMessage(message, { animate: !isInitial })) {
+        if (addMessage(message)) {
           added += 1;
         }
       }
@@ -624,8 +989,10 @@
         const ownAdded = fresh.some(
           (message) => message.client === state.clientId
         );
-        if (isInitial || ownAdded || wasNearBottom) {
-          scrollToBottom(isInitial ? "auto" : scrollBehavior());
+        if (state.tab !== "chat") {
+          setUnread(state.unread + added);
+        } else if (isInitial || ownAdded || wasNearBottom) {
+          scrollToBottom();
           setUnread(0);
         } else {
           setUnread(state.unread + added);
@@ -682,22 +1049,12 @@
     return date.toLocaleDateString(undefined, options).toUpperCase();
   }
 
-  function initialsFor(name) {
-    const parts = name.split(/[\s_.-]+/).filter(Boolean);
-    if (parts.length > 1) {
-      return (
-        Array.from(parts[0])[0] + Array.from(parts[1])[0]
-      ).toUpperCase();
-    }
-    return Array.from(name).slice(0, 2).join("").toUpperCase();
-  }
-
   function toneFor(name) {
     let hash = 0;
     for (const char of name.toLowerCase()) {
       hash = (hash * 31 + char.codePointAt(0)) >>> 0;
     }
-    return hash % 5;
+    return hash % 6;
   }
 
   function updateDayLabels() {
@@ -715,7 +1072,7 @@
     }
   }
 
-  function addMessage(message, { animate = true } = {}) {
+  function addMessage(message) {
     if (state.messages.has(message.id)) {
       return false;
     }
@@ -728,24 +1085,26 @@
     node.dataset.day = dayKey(message.createdAt);
     node.dataset.dayLabel = formatDay(message.createdAt);
     node.classList.toggle("is-mine", mine);
-    if (!animate) {
-      node.classList.add("no-animation");
+
+    if (message.kind === "flex") {
+      node.querySelector(".flex-box").hidden = false;
+      node.querySelector(".message-row").hidden = true;
+      node.querySelector(".flex-name").textContent = `${message.username}${mine ? " (you)" : ""}`;
+      node.querySelector(".flex-amount").textContent = formatWon(message.amount);
+    } else {
+      node.querySelector(".flex-box").hidden = true;
+      node.querySelector(".message-row").hidden = false;
+      const author = node.querySelector(".author");
+      author.textContent = message.username;
+      author.dataset.tone = String(toneFor(message.username));
+      node.querySelector(".you-tag").hidden = !mine;
+
+      const time = node.querySelector(".time");
+      const created = new Date(message.createdAt);
+      time.dateTime = created.toISOString();
+      time.textContent = timeFormatter.format(created);
+      node.querySelector(".message-body").textContent = message.body;
     }
-
-    const avatar = node.querySelector(".avatar");
-    avatar.textContent = initialsFor(message.username);
-    avatar.dataset.tone = String(toneFor(message.username));
-
-    node.querySelector(".author").textContent = message.username;
-    node.querySelector(".you-tag").hidden = !mine;
-    node.querySelector(".message-id").textContent = `#${String(message.id).padStart(4, "0")}`;
-
-    const time = node.querySelector(".time");
-    const created = new Date(message.createdAt);
-    time.dateTime = created.toISOString();
-    time.textContent = timeFormatter.format(created);
-
-    node.querySelector(".message-body").textContent = message.body;
 
     let next = null;
     for (const child of els.messageFeed.children) {
@@ -762,15 +1121,11 @@
 
   function isNearBottom() {
     const feed = els.messageFeed;
-    return feed.scrollHeight - feed.scrollTop - feed.clientHeight < 110;
+    return feed.scrollHeight - feed.scrollTop - feed.clientHeight < 90;
   }
 
-  function scrollToBottom(behavior = "auto") {
-    const feed = els.messageFeed;
-    feed.scrollTo({
-      top: feed.scrollHeight,
-      behavior: behavior === "smooth" ? scrollBehavior() : "auto",
-    });
+  function scrollToBottom() {
+    els.messageFeed.scrollTop = els.messageFeed.scrollHeight;
   }
 
   /* ---------- Composer ---------- */
@@ -778,7 +1133,7 @@
   function resizeComposer() {
     const input = els.messageInput;
     input.style.height = "auto";
-    const nextHeight = Math.max(24, Math.min(input.scrollHeight, 132));
+    const nextHeight = Math.max(37, Math.min(input.scrollHeight, 124));
     input.style.height = `${nextHeight}px`;
   }
 
@@ -822,7 +1177,7 @@
 
   async function handleMessageSubmit(event) {
     event.preventDefault();
-    if (state.view !== "chat" || state.sending) {
+    if (state.screen !== "site" || state.sending) {
       return;
     }
 
@@ -846,29 +1201,25 @@
       const data = await api("/api/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: state.username,
-          body: text,
-          client: state.clientId,
-        }),
+        body: JSON.stringify({ body: text, client: state.clientId }),
       });
 
       if (generation !== state.generation) {
         return;
       }
 
-      const message = data.message;
-      if (!isValidMessage(message)) {
-        throw new ApiError("The chat server sent an invalid reply.", 502);
+      const message = normalizeMessage(data.message);
+      if (!message) {
+        throw new ApiError("The server sent an invalid reply.", 502);
       }
 
       if (!state.messages.has(message.id)) {
-        addMessage(message, { animate: true });
+        addMessage(message);
         state.total = Math.max(state.total + 1, state.messages.size);
         updateMessageCount();
         updateEmptyState();
         setUnread(0);
-        scrollToBottom("smooth");
+        scrollToBottom();
       }
 
       els.messageInput.value = "";
@@ -882,6 +1233,11 @@
         return;
       }
 
+      if (error instanceof ApiError && error.status === 401) {
+        expireSession("Your session ended. Enter the site password again.");
+        return;
+      }
+
       const isClientError =
         error instanceof ApiError &&
         error.status >= 400 &&
@@ -892,7 +1248,7 @@
         showComposerError(error.message);
       } else {
         showComposerError(
-          "Could not send. The chat server is not responding. Your message is still here — try again."
+          "Could not send. The server is not responding. Your message is still here. Try again."
         );
         setOnline("offline");
         window.clearTimeout(state.pollTimer);
@@ -910,7 +1266,7 @@
   }
 
   function handleVisibilityChange() {
-    if (state.view !== "chat") {
+    if (state.screen !== "site") {
       return;
     }
     if (document.hidden) {
@@ -922,19 +1278,29 @@
     }
   }
 
-  /* ---------- Init ---------- */
+  /* ---------- Start ---------- */
 
-  function init() {
-    state.view = "boot";
-    els.app.dataset.view = "boot";
-    els.consoleView.hidden = false;
-    els.chatView.hidden = true;
-    showConsoleMode("boot");
-    updateComposerState();
-    document.title = "cmd://main chat";
+  function bindEvents() {
+    els.gateForm.addEventListener("submit", handleGateSubmit);
+    els.authTabLogin.addEventListener("click", () =>
+      handleAuthModeChange("login")
+    );
+    els.authTabRegister.addEventListener("click", () =>
+      handleAuthModeChange("register")
+    );
+    els.authForm.addEventListener("submit", handleAuthSubmit);
+    els.authBack.addEventListener("click", () => showGate());
+    els.logoutButton.addEventListener("click", handleLogout);
 
-    els.commandForm.addEventListener("submit", handleCommandSubmit);
-    els.leaveButton.addEventListener("click", leaveChat);
+    for (const button of els.sideTabs) {
+      button.addEventListener("click", () => {
+        if (state.screen === "site") {
+          setTab(button.dataset.tab);
+        }
+      });
+    }
+
+    els.openPackButton.addEventListener("click", handleOpenPack);
     els.messageForm.addEventListener("submit", handleMessageSubmit);
     els.messageInput.addEventListener("input", handleMessageInput);
     els.messageInput.addEventListener("keydown", handleMessageKeydown);
@@ -950,14 +1316,49 @@
     );
 
     els.newMessagesButton.addEventListener("click", () => {
-      scrollToBottom("smooth");
+      scrollToBottom();
       setUnread(0);
       els.messageFeed.focus({ preventScroll: true });
     });
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
+  }
 
-    els.commandInput.focus({ preventScroll: true });
+  async function init() {
+    bindEvents();
+    showBoot();
+
+    const token = readStoredToken();
+    if (!token) {
+      showGate();
+      return;
+    }
+
+    state.token = token;
+    try {
+      const data = await api("/api/me");
+      if (!data || !isValidUser(data.user)) {
+        throw new ApiError("The server sent an invalid reply.", 502);
+      }
+      enterSite({
+        token,
+        user: data.user,
+        recentOpens: data.recentOpens,
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        state.token = "";
+        storeToken("");
+        showGate("Please log in again.");
+      } else {
+        showGate(
+          error instanceof ApiError
+            ? error.message
+            : "Could not load your account. Try again.",
+          { keepToken: true }
+        );
+      }
+    }
   }
 
   if (document.readyState === "loading") {

@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#000000">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="A public chat room inside a command prompt. Type enter chat, pick a username, and join the main room.">
+  <meta name="description" content="515 is a small old-web site with a public chat, wons, and packs to open.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'self'">
-  <title>cmd://main chat</title>
+  <title>515</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="styles.css">
   <script src="config.js" defer></script>
@@ -15,142 +15,231 @@
 </head>
 <body>
   <div class="app" id="app" data-view="boot">
-    <div class="title-strip" aria-hidden="true">
-      <div class="title-strip-left">
-        <span class="title-glyph">&gt;_</span>
-        <span class="title-path title-path-long">C:\WINDOWS\system32\cmd.exe</span>
-        <span class="title-path title-path-short">cmd.exe</span>
+    <section id="view-boot" class="center-view boot-view" aria-label="Loading">
+      <div class="boot-inner">
+        <div class="boot-logo">515</div>
+        <p class="boot-text">loading...</p>
       </div>
-      <div class="window-controls">
-        <span class="window-control">─</span>
-        <span class="window-control">□</span>
-        <span class="window-control window-close">×</span>
-      </div>
-    </div>
+    </section>
 
-    <main class="terminal">
-      <section id="view-console" class="view console-view" aria-label="Command prompt">
-        <h1 class="sr-only">cmd://main chat — a public chat inside a command prompt</h1>
-
-        <div id="console-log" class="console-log" role="log" aria-live="polite" aria-atomic="false"></div>
-
-        <form id="command-form" class="prompt-line" autocomplete="off" novalidate>
-          <label id="command-prompt" class="prompt" for="command-input">C:\Users\guest&gt;</label>
-          <input
-            id="command-input"
-            class="command-input"
-            name="command"
-            type="text"
-            maxlength="80"
-            placeholder="type a command..."
-            autocomplete="off"
-            autocapitalize="off"
-            autocorrect="off"
-            spellcheck="false"
-            enterkeyhint="go"
-            aria-label="Enter a command"
-            aria-describedby="boot-hint"
-          >
-        </form>
-
-        <p class="hint" id="boot-hint">Type <kbd>enter chat</kbd> and press <kbd>Enter</kbd>. Type <kbd>help</kbd> for commands.</p>
-        <p class="hint" id="signup-hint" hidden><kbd>2–20</kbd> characters: letters, numbers, <kbd>_</kbd> <kbd>.</kbd> <kbd>-</kbd>. Press <kbd>Enter</kbd> to join.</p>
-
-        <div class="console-footer" aria-hidden="true">
-          <span>Microsoft Windows [Version 10.0.19045.0]</span>
-          <span class="footer-status"><span class="footer-dot"></span>public terminal</span>
+    <section id="view-gate" class="center-view gate-view" aria-label="Enter site password" hidden>
+      <form id="gate-form" class="gate-form" novalidate>
+        <div class="gate-brand">515</div>
+        <label class="gate-label" for="gate-input">enter password</label>
+        <input id="gate-input" class="gate-input" name="password" type="password" maxlength="100" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="gate-error">
+        <div class="gate-row">
+          <button id="gate-submit" class="gate-submit" type="submit">enter</button>
         </div>
-      </section>
+        <p id="gate-error" class="form-error" role="alert" hidden></p>
+      </form>
+    </section>
 
-      <section id="view-chat" class="view chat-view" aria-label="Main chat" hidden>
-        <div class="chat-inner">
-          <header class="chat-head">
-            <div class="chat-topline">
-              <span class="chat-path">C:\chat\main</span>
-              <div class="chat-actions">
-                <span id="live-pill" class="live-pill" role="status" aria-live="polite">
-                  <span class="live-dot" aria-hidden="true"></span>
-                  <span id="live-label">CONNECTING</span>
-                </span>
-                <button id="leave-button" class="leave-button" type="button">[leave]</button>
+    <section id="view-auth" class="center-view auth-view" aria-label="Log in or create an account" hidden>
+      <div class="auth-box">
+        <div class="auth-logo">515</div>
+        <p class="auth-lead">The password was right. Log in or make a new account.</p>
+        <div class="auth-tabs">
+          <button id="auth-tab-login" class="auth-tab is-active" type="button" aria-pressed="true" aria-controls="auth-form">Log in</button>
+          <button id="auth-tab-register" class="auth-tab" type="button" aria-pressed="false" aria-controls="auth-form">Create account</button>
+        </div>
+        <form id="auth-form" class="auth-form" novalidate>
+          <div class="field">
+            <label for="auth-username">Username</label>
+            <input id="auth-username" name="username" type="text" maxlength="20" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="auth-help auth-error">
+          </div>
+          <div class="field">
+            <label for="auth-password">Password</label>
+            <input id="auth-password" name="password" type="password" maxlength="72" autocomplete="current-password" aria-describedby="auth-help auth-error">
+          </div>
+          <div id="auth-confirm-field" class="field" hidden>
+            <label for="auth-confirm">Confirm password</label>
+            <input id="auth-confirm" name="confirm" type="password" maxlength="72" autocomplete="new-password">
+          </div>
+          <p id="auth-help" class="auth-help">Use the username and password for your 515 account.</p>
+          <p id="auth-error" class="form-error" role="alert" hidden></p>
+          <div class="auth-actions">
+            <button id="auth-submit" class="retro-button red-button" type="submit">Log in</button>
+            <button id="auth-back" class="link-button" type="button">use another password</button>
+          </div>
+        </form>
+        <p class="auth-note">New accounts start with <strong>₩10,000</strong>.</p>
+      </div>
+    </section>
+
+    <div id="view-site" class="site-view" hidden>
+      <header class="site-header">
+        <div class="header-left" aria-hidden="true">est. 2026</div>
+        <div class="site-brand">
+          <div class="site-logo">515</div>
+          <p class="site-tagline">chat &amp; packs</p>
+        </div>
+        <div class="account-box">
+          <div class="wallet-label">your wons</div>
+          <div id="wallet-amount" class="wallet-amount">₩0</div>
+          <div class="account-line"><span id="current-username"></span> · <button id="logout-button" class="link-button" type="button">log out</button></div>
+        </div>
+      </header>
+
+      <div class="top-ticker" aria-hidden="true">*** WELCOME TO 515 *** TYPE /flex IN CHAT TO SHOW YOUR WONS *** ONE PACK COSTS ₩515 ***</div>
+
+      <div class="site-body">
+        <aside class="sidebar">
+          <div class="side-box">
+            <div class="side-head">MENU</div>
+            <nav class="side-nav" aria-label="Site tabs">
+              <button class="side-tab is-active" type="button" data-tab="chat" aria-current="page">Chat <span id="chat-unread" class="tab-count" hidden></span></button>
+              <button class="side-tab" type="button" data-tab="about">About</button>
+              <button class="side-tab" type="button" data-tab="gamble">Gamble <span class="new-flag">NEW!</span></button>
+            </nav>
+          </div>
+          <div class="side-box side-tip">
+            <div class="side-head">TIP</div>
+            <p>Type <b>/flex</b> in chat to show everyone how many wons you have.</p>
+          </div>
+          <div class="side-box side-tip">
+            <div class="side-head">PACKS</div>
+            <p>A 515 pack costs <b>₩515</b>. You can win up to <b>₩51,500</b>.</p>
+          </div>
+          <div class="side-badge" aria-hidden="true">515<br><span>old web dept.</span></div>
+        </aside>
+
+        <main class="content">
+          <section id="tab-chat" class="tab-panel is-chat" data-panel="chat" aria-label="Chat">
+            <div class="chat-inner">
+              <div class="panel-head">
+                <div>
+                  <h1 class="page-heading">MAIN CHAT</h1>
+                  <p class="page-sub">One public room. Everyone sees every message.</p>
+                </div>
+                <div class="chat-status">
+                  <span id="live-pill" class="live-pill" role="status" aria-live="polite"><span class="live-dot" aria-hidden="true"></span><span id="live-label">CONNECTING</span></span>
+                  <span id="message-count" class="page-sub">0 messages</span>
+                </div>
+              </div>
+
+              <div class="feed-wrap">
+                <div id="message-feed" class="message-feed" role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat messages" tabindex="0"></div>
+                <div id="empty-state" class="empty-state">
+                  <p id="empty-title" class="empty-title">[ connecting to chat... ]</p>
+                  <p id="empty-text" class="empty-text">Getting the latest messages.</p>
+                </div>
+                <button id="new-messages-button" class="new-messages" type="button" hidden>new messages</button>
+              </div>
+
+              <div class="composer-wrap">
+                <form id="message-form" class="composer" autocomplete="off" novalidate>
+                  <label class="sr-only" for="message-input">Message</label>
+                  <textarea id="message-input" class="message-input" name="message" rows="1" maxlength="400" placeholder="say something..." autocomplete="off" autocapitalize="sentences" spellcheck="true" enterkeyhint="send"></textarea>
+                  <span id="char-count" class="char-count" aria-hidden="true">400</span>
+                  <button id="send-button" class="retro-button red-button send-button" type="submit" disabled><span id="send-label">SEND</span></button>
+                </form>
+                <p id="composer-error" class="form-error" role="alert" hidden></p>
+                <p class="composer-hint">Enter sends. Shift + Enter makes a new line. Type <b>/flex</b> to show your wons.</p>
               </div>
             </div>
+          </section>
 
-            <h1 class="chat-title">MAIN CHAT<span class="title-caret" aria-hidden="true">_</span></h1>
-            <p class="chat-subtitle">One public room. Everyone sees every message.</p>
-
-            <div class="chat-info">
-              <span>signed in as <strong id="current-username"></strong></span>
-              <span class="dot-sep" aria-hidden="true">/</span>
-              <span id="message-count">0 messages</span>
-              <span class="dot-sep" aria-hidden="true">/</span>
-              <span>public · not private</span>
+          <section id="tab-about" class="tab-panel" data-panel="about" aria-label="About 515" hidden>
+            <div class="panel-pad prose">
+              <h1 class="page-heading">ABOUT 515</h1>
+              <p class="page-sub">A small public chat and a pack game, on a dark old web page.</p>
+              <hr>
+              <h2>What is on this site</h2>
+              <ul>
+                <li><b>Chat</b> is the main room. Everyone who logs in sees every message. Messages stay saved on the server.</li>
+                <li><b>Wons</b> are the money at the top right. Every new account starts with <b>₩10,000</b>. Wons are play money. They have no real value.</li>
+                <li><b>Gamble</b> lets you open a 515 pack for <b>₩515</b>. Each pack gives a random prize from ₩0 up to ₩51,500.</li>
+                <li><b>/flex</b> shows your real balance in the chat. Type it as a whole message. The server reads your balance, so nobody can fake it.</li>
+              </ul>
+              <hr>
+              <h2>Pack prizes</h2>
+              <p>A pack can hold any one of these prizes:</p>
+              <ul class="plain-list">
+                <li>₩51,500 (0.2% chance)</li>
+                <li>₩5,150 (1.8% chance)</li>
+                <li>₩1,030 (3% chance)</li>
+                <li>₩515 (10% chance)</li>
+                <li>₩250 (20% chance)</li>
+                <li>₩100 (25% chance)</li>
+                <li>₩0 (40% chance)</li>
+              </ul>
+              <hr>
+              <h2>Rules</h2>
+              <ul>
+                <li>Do not spam the chat.</li>
+                <li>Do not try to break the site or take other accounts.</li>
+                <li>Pick your own password. Do not use a password from another site.</li>
+              </ul>
+              <p class="fine">This page is a small hobby project. The chat is public, so do not post private things.</p>
             </div>
-          </header>
+          </section>
 
-          <div class="feed-wrap">
-            <div
-              id="message-feed"
-              class="message-feed"
-              role="log"
-              aria-live="polite"
-              aria-relevant="additions"
-              aria-label="Chat messages"
-              tabindex="0"
-            ></div>
-
-            <div id="empty-state" class="empty-state">
-              <p id="empty-title" class="empty-title">[ connecting to main chat... ]</p>
-              <p id="empty-text" class="empty-text">Fetching the latest messages.</p>
+          <section id="tab-gamble" class="tab-panel" data-panel="gamble" aria-label="Gamble" hidden>
+            <div class="panel-pad">
+              <h1 class="page-heading">GAMBLE</h1>
+              <p class="page-sub">Open a pack and try your luck.</p>
+              <hr>
+              <div class="gamble-layout">
+                <div class="pack-box">
+                  <div class="pack-art" aria-hidden="true">
+                    <div class="pack-strip">515</div>
+                    <div class="pack-art-mark">?</div>
+                    <div class="pack-art-bottom">PACK</div>
+                  </div>
+                  <div class="pack-info">
+                    <h2>The 515 Pack</h2>
+                    <p>One pack costs <b>₩515</b>. You have <b id="gamble-balance">₩0</b>.</p>
+                    <button id="open-pack-button" class="retro-button red-button big-button" type="button">Open pack (-₩515)</button>
+                    <div id="pack-result" class="pack-result" role="status" aria-live="polite" hidden></div>
+                    <p id="gamble-error" class="form-error" role="alert" hidden></p>
+                  </div>
+                </div>
+                <div class="odds-box">
+                  <h2>What can be inside</h2>
+                  <table class="odds-table">
+                    <thead><tr><th scope="col">Prize</th><th scope="col">Chance</th></tr></thead>
+                    <tbody>
+                      <tr><td>₩51,500</td><td>0.2%</td></tr>
+                      <tr><td>₩5,150</td><td>1.8%</td></tr>
+                      <tr><td>₩1,030</td><td>3%</td></tr>
+                      <tr><td>₩515</td><td>10%</td></tr>
+                      <tr><td>₩250</td><td>20%</td></tr>
+                      <tr><td>₩100</td><td>25%</td></tr>
+                      <tr><td>₩0</td><td>40%</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <hr>
+              <h2>Your last packs</h2>
+              <ul id="pack-history" class="pack-history"></ul>
+              <p class="fine">Each open is random and uses a new roll. Wons are play money only.</p>
             </div>
+          </section>
+        </main>
+      </div>
 
-            <button id="new-messages-button" class="new-messages" type="button" hidden>↓ new messages</button>
-          </div>
+      <footer class="site-footer">
+        <span>515 © 2026</span>
+        <span>public chat · play wons · no real money</span>
+      </footer>
+    </div>
 
-          <div class="composer-wrap">
-            <form id="message-form" class="composer" autocomplete="off" novalidate>
-              <label id="composer-prompt" class="composer-prompt" for="message-input">guest@main&gt;</label>
-              <textarea
-                id="message-input"
-                class="message-input"
-                name="message"
-                rows="1"
-                maxlength="400"
-                placeholder="type a message..."
-                autocomplete="off"
-                autocapitalize="sentences"
-                spellcheck="true"
-                enterkeyhint="send"
-                aria-label="Message"
-              ></textarea>
-              <span id="char-count" class="char-count" aria-hidden="true">400</span>
-              <button id="send-button" class="send-button" type="submit" disabled>
-                <span id="send-label">SEND</span>
-                <span class="send-key" aria-hidden="true">↵</span>
-              </button>
-            </form>
-            <p id="composer-error" class="composer-error" role="alert" hidden></p>
-            <p class="composer-hint"><kbd>Enter</kbd> to send · <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line · messages stay in the room</p>
-          </div>
-        </div>
-      </section>
-    </main>
-
-    <noscript>
-      <div class="noscript">This terminal needs JavaScript to run. Turn it on and reload the page.</div>
-    </noscript>
+    <noscript><div class="noscript">515 needs JavaScript to run. Turn it on and reload the page.</div></noscript>
   </div>
 
   <template id="message-template">
     <article class="message">
       <p class="day-row" hidden></p>
-      <span class="avatar" aria-hidden="true"></span>
-      <div class="message-main">
+      <div class="flex-box" hidden>
+        <span class="flex-tag">*** FLEX ***</span>
+        <span class="flex-copy"><strong class="flex-name"></strong> has <strong class="flex-amount"></strong> wons</span>
+      </div>
+      <div class="message-row">
         <div class="message-head">
-          <span class="author"></span>
-          <span class="you-tag" hidden>you</span>
-          <span class="message-id" aria-hidden="true"></span>
           <time class="time"></time>
+          <span class="author"></span>
+          <span class="you-tag" hidden>(you)</span>
         </div>
         <p class="message-body"></p>
       </div>

@@ -2,7 +2,7 @@
   "name": "cmd-chat",
   "version": "1.0.0",
   "private": true,
-  "description": "A black command prompt website with a shared public main chat.",
+  "description": "515: a small old-web site with a public chat, wons and packs.",
   "scripts": {
     "dev": "wrangler dev --ip 0.0.0.0 --port 3002",
     "start": "npm run dev",
