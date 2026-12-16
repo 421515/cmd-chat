@@ -76,7 +76,7 @@
         <div class="account-box">
           <div class="wallet-label">your wons</div>
           <div id="wallet-amount" class="wallet-amount">₩0</div>
-          <div class="account-line"><span id="current-username"></span> · <button id="logout-button" class="link-button" type="button">log out</button></div>
+          <div class="account-line"><span id="current-username"></span><span id="owner-tag" class="owner-tag" hidden>owner</span> · <button id="logout-button" class="link-button" type="button">log out</button></div>
         </div>
       </header>
 
@@ -94,7 +94,7 @@
           </div>
           <div class="side-box side-tip">
             <div class="side-head">TIP</div>
-            <p>Type <b>/flex</b> in chat to show everyone how many wons you have.</p>
+            <p>Type <b>/flex</b> to show your wons. Type <b>/gift username amount</b> to share. Type <b>/help</b> for all commands.</p>
           </div>
           <div class="side-box side-tip">
             <div class="side-head">PACKS</div>
@@ -127,6 +127,13 @@
               </div>
 
               <div class="composer-wrap">
+                <div id="command-reply" class="command-reply" role="status" hidden>
+                  <div class="command-reply-head">
+                    <span id="command-reply-title" class="command-reply-title">COMMAND</span>
+                    <button id="command-reply-close" class="command-reply-close" type="button" aria-label="Close command reply">close [x]</button>
+                  </div>
+                  <pre id="command-reply-text" class="command-reply-text"></pre>
+                </div>
                 <form id="message-form" class="composer" autocomplete="off" novalidate>
                   <label class="sr-only" for="message-input">Message</label>
                   <textarea id="message-input" class="message-input" name="message" rows="1" maxlength="400" placeholder="say something..." autocomplete="off" autocapitalize="sentences" spellcheck="true" enterkeyhint="send"></textarea>
@@ -134,7 +141,8 @@
                   <button id="send-button" class="retro-button red-button send-button" type="submit" disabled><span id="send-label">SEND</span></button>
                 </form>
                 <p id="composer-error" class="form-error" role="alert" hidden></p>
-                <p class="composer-hint">Enter sends. Shift + Enter makes a new line. Type <b>/flex</b> to show your wons.</p>
+                <p class="composer-hint">Enter sends. Shift + Enter makes a new line. Commands: <b>/flex</b>, <b>/gift username amount</b>, <b>/help</b>.</p>
+                <p id="owner-hint" class="composer-hint owner-hint" hidden><b>Owner commands:</b> /give username amount · /set username amount · /take username amount · /reset username · /users</p>
               </div>
             </div>
           </section>
@@ -234,6 +242,10 @@
       <div class="flex-box" hidden>
         <span class="flex-tag">*** FLEX ***</span>
         <span class="flex-copy"><strong class="flex-name"></strong> has <strong class="flex-amount"></strong> wons</span>
+      </div>
+      <div class="cmd-box" hidden>
+        <span class="cmd-tag"></span>
+        <span class="cmd-copy"></span>
       </div>
       <div class="message-row">
         <div class="message-head">

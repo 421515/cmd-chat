@@ -31,6 +31,8 @@
   const TOKEN_KEY = "site515.token";
   const CLIENT_KEY = "site515.clientId";
   const TABS = ["chat", "about", "gamble"];
+  const EVENT_KINDS = new Set(["gift", "grant", "set", "take", "reset"]);
+  const REPLY_TITLES = { help: "COMMANDS", users: "ACCOUNTS" };
 
   const rawConfig = window.CMD_CHAT_CONFIG || {};
   const API_BASE =
@@ -85,6 +87,8 @@
     siteView: byId("view-site"),
     walletAmount: byId("wallet-amount"),
     currentUsername: byId("current-username"),
+    ownerTag: byId("owner-tag"),
+    ownerHint: byId("owner-hint"),
     logoutButton: byId("logout-button"),
     sideTabs: Array.from(document.querySelectorAll(".side-tab")),
     chatUnread: byId("chat-unread"),
@@ -107,6 +111,10 @@
     sendButton: byId("send-button"),
     sendLabel: byId("send-label"),
     composerError: byId("composer-error"),
+    commandReply: byId("command-reply"),
+    commandReplyTitle: byId("command-reply-title"),
+    commandReplyText: byId("command-reply-text"),
+    commandReplyClose: byId("command-reply-close"),
     messageTemplate: byId("message-template"),
     gambleBalance: byId("gamble-balance"),
     openPackButton: byId("open-pack-button"),
@@ -190,6 +198,7 @@
     unread: 0,
     sending: false,
     openingPack: false,
+    walletEpoch: 0,
   };
 
   function formatWon(value) {
@@ -208,6 +217,17 @@
       Number.isInteger(value.balance) &&
       value.balance >= 0
     );
+  }
+
+  function cleanUser(value) {
+    if (!isValidUser(value)) {
+      return null;
+    }
+    return {
+      username: value.username,
+      balance: value.balance,
+      isOwner: value.isOwner === true,
+    };
   }
 
   function normalizeOpen(value) {
@@ -277,13 +297,30 @@
       return null;
     }
 
-    const kind = value.kind === "flex" ? "flex" : "text";
+    let kind = "text";
+    if (value.kind === "flex") {
+      kind = "flex";
+    } else if (EVENT_KINDS.has(value.kind)) {
+      kind = value.kind;
+    }
+
     let amount = null;
-    if (kind === "flex") {
+    let target = null;
+    if (kind === "flex" || EVENT_KINDS.has(kind)) {
       if (!Number.isInteger(value.amount) || value.amount < 0) {
         return null;
       }
       amount = value.amount;
+    }
+    if (EVENT_KINDS.has(kind)) {
+      if (
+        typeof value.target !== "string" ||
+        value.target.length < 1 ||
+        value.target.length > 40
+      ) {
+        return null;
+      }
+      target = value.target;
     }
 
     return {
@@ -294,6 +331,7 @@
       createdAt: value.createdAt,
       kind,
       amount,
+      target,
     };
   }
 
@@ -405,6 +443,8 @@
     state.gatePassword = "";
     state.user = null;
     state.recentOpens = [];
+    els.ownerTag.hidden = true;
+    els.ownerHint.hidden = true;
     if (!options.keepToken) {
       state.token = "";
       storeToken("");
@@ -638,8 +678,11 @@
 
   function updateAccountUi() {
     const balance = state.user ? state.user.balance : 0;
+    const isOwner = Boolean(state.user && state.user.isOwner);
     els.walletAmount.textContent = formatWon(balance);
     els.currentUsername.textContent = state.user ? state.user.username : "";
+    els.ownerTag.hidden = !isOwner;
+    els.ownerHint.hidden = !isOwner;
     els.gambleBalance.textContent = formatWon(balance);
     renderGambleButton();
   }
@@ -647,7 +690,11 @@
   function enterSite(data) {
     state.token = data.token || state.token;
     storeToken(state.token);
-    state.user = { username: data.user.username, balance: data.user.balance };
+    state.user = cleanUser(data.user) || {
+      username: data.user.username,
+      balance: data.user.balance,
+      isOwner: false,
+    };
     state.recentOpens = normalizeRecentOpens(data.recentOpens);
     state.screen = "site";
     els.app.dataset.view = "site";
@@ -702,6 +749,7 @@
 
   function resetChatState() {
     state.generation += 1;
+    state.walletEpoch += 1;
     window.clearTimeout(state.pollTimer);
     state.pollTimer = 0;
     state.pollInFlight = false;
@@ -720,6 +768,7 @@
     els.sendButton.setAttribute("aria-busy", "false");
     els.sendLabel.textContent = "SEND";
     hideComposerError();
+    hideCommandReply();
     resizeComposer();
     setUnread(0);
     setOnline("connecting", { refreshEmpty: false });
@@ -808,6 +857,7 @@
       return;
     }
 
+    state.walletEpoch += 1;
     state.openingPack = true;
     hideGambleMessages();
     renderGambleButton();
@@ -943,6 +993,7 @@
 
     state.pollInFlight = true;
     const after = state.lastId;
+    const walletEpoch = state.walletEpoch;
 
     try {
       const data = await api(`/api/messages?after=${after}&limit=100`);
@@ -984,6 +1035,26 @@
       state.hasLoadedOnce = true;
       updateMessageCount();
       setOnline("live");
+
+      // The server sends the current balance with each poll, so gifts and
+      // owner commands show up in the wallet without a reload.
+      if (
+        walletEpoch === state.walletEpoch &&
+        !state.sending &&
+        !state.openingPack &&
+        data.viewer
+      ) {
+        const viewer = cleanUser(data.viewer);
+        if (viewer && state.user && viewer.username === state.user.username) {
+          const changed =
+            viewer.balance !== state.user.balance ||
+            viewer.isOwner !== state.user.isOwner;
+          state.user = viewer;
+          if (changed) {
+            updateAccountUi();
+          }
+        }
+      }
 
       if (added > 0) {
         const ownAdded = fresh.some(
@@ -1072,6 +1143,75 @@
     }
   }
 
+  function appendStrong(parent, text) {
+    const strong = document.createElement("strong");
+    strong.textContent = text;
+    parent.append(strong);
+  }
+
+  function displayName(name, isYou) {
+    return `${name}${isYou ? " (you)" : ""}`;
+  }
+
+  function renderCommandMessage(node, message) {
+    const box = node.querySelector(".cmd-box");
+    const tag = node.querySelector(".cmd-tag");
+    const copy = node.querySelector(".cmd-copy");
+    const myName = state.user ? state.user.username.toLowerCase() : "";
+    const senderIsYou = message.username.toLowerCase() === myName;
+    const targetIsYou = message.target.toLowerCase() === myName;
+    const selfTarget =
+      message.username.toLowerCase() === message.target.toLowerCase();
+    const targetLabel = selfTarget
+      ? senderIsYou
+        ? "yourself"
+        : message.target
+      : targetIsYou
+        ? "you"
+        : message.target;
+    const amount = formatWon(message.amount);
+
+    box.hidden = false;
+    box.dataset.kind = message.kind;
+    copy.replaceChildren();
+
+    if (message.kind === "gift") {
+      tag.textContent = "*** GIFT ***";
+      appendStrong(copy, displayName(message.username, senderIsYou));
+      copy.append(" gifted ");
+      appendStrong(copy, amount);
+      copy.append(" to ");
+      appendStrong(copy, targetLabel);
+      return;
+    }
+
+    tag.textContent = "*** OWNER ***";
+    appendStrong(copy, displayName(message.username, senderIsYou));
+    if (message.kind === "grant") {
+      copy.append(" gave ");
+      appendStrong(copy, amount);
+      copy.append(" to ");
+      appendStrong(copy, targetLabel);
+    } else if (message.kind === "set") {
+      copy.append(selfTarget ? " set your own wons to " : " set ");
+      if (!selfTarget) {
+        appendStrong(copy, targetIsYou ? "your" : `${message.target}'s`);
+        copy.append(" wons to ");
+      }
+      appendStrong(copy, amount);
+    } else if (message.kind === "take") {
+      copy.append(" took ");
+      appendStrong(copy, amount);
+      copy.append(" from ");
+      appendStrong(copy, targetLabel);
+    } else {
+      copy.append(" reset ");
+      appendStrong(copy, targetLabel);
+      copy.append(" to ");
+      appendStrong(copy, amount);
+    }
+  }
+
   function addMessage(message) {
     if (state.messages.has(message.id)) {
       return false;
@@ -1091,8 +1231,13 @@
       node.querySelector(".message-row").hidden = true;
       node.querySelector(".flex-name").textContent = `${message.username}${mine ? " (you)" : ""}`;
       node.querySelector(".flex-amount").textContent = formatWon(message.amount);
+    } else if (EVENT_KINDS.has(message.kind)) {
+      node.querySelector(".flex-box").hidden = true;
+      node.querySelector(".message-row").hidden = true;
+      renderCommandMessage(node, message);
     } else {
       node.querySelector(".flex-box").hidden = true;
+      node.querySelector(".cmd-box").hidden = true;
       node.querySelector(".message-row").hidden = false;
       const author = node.querySelector(".author");
       author.textContent = message.username;
@@ -1129,6 +1274,18 @@
   }
 
   /* ---------- Composer ---------- */
+
+  function hideCommandReply() {
+    els.commandReply.hidden = true;
+    els.commandReplyTitle.textContent = "COMMAND";
+    els.commandReplyText.textContent = "";
+  }
+
+  function showCommandReply(kind, text) {
+    els.commandReplyTitle.textContent = REPLY_TITLES[kind] || "COMMAND";
+    els.commandReplyText.textContent = text;
+    els.commandReply.hidden = false;
+  }
 
   function resizeComposer() {
     const input = els.messageInput;
@@ -1192,6 +1349,8 @@
 
     const generation = state.generation;
     hideComposerError();
+    hideCommandReply();
+    state.walletEpoch += 1;
     state.sending = true;
     els.sendLabel.textContent = "SENDING";
     els.sendButton.setAttribute("aria-busy", "true");
@@ -1205,6 +1364,32 @@
       });
 
       if (generation !== state.generation) {
+        return;
+      }
+
+      if (data.user) {
+        const nextUser = cleanUser(data.user);
+        if (nextUser) {
+          state.user = nextUser;
+          updateAccountUi();
+        }
+      }
+
+      // /help and /users answer only the person who typed them.
+      if (
+        data.reply &&
+        typeof data.reply.text === "string" &&
+        data.reply.text.length > 0
+      ) {
+        const replyKind =
+          typeof data.reply.kind === "string" ? data.reply.kind : "command";
+        showCommandReply(replyKind, data.reply.text.slice(0, 8000));
+        els.messageInput.value = "";
+        hideComposerError();
+        resizeComposer();
+        setOnline("live");
+        window.clearTimeout(state.pollTimer);
+        schedulePoll(generation, 120);
         return;
       }
 
@@ -1304,6 +1489,10 @@
     els.messageForm.addEventListener("submit", handleMessageSubmit);
     els.messageInput.addEventListener("input", handleMessageInput);
     els.messageInput.addEventListener("keydown", handleMessageKeydown);
+    els.commandReplyClose.addEventListener("click", () => {
+      hideCommandReply();
+      els.messageInput.focus({ preventScroll: true });
+    });
 
     els.messageFeed.addEventListener(
       "scroll",

@@ -12,8 +12,9 @@
  *   POST /api/logout            (Bearer token)
  *   GET  /api/me                (Bearer token)
  *   POST /api/gamble/open       (Bearer token)
- *   GET  /api/messages?after=<id>&limit=<n>
+ *   GET  /api/messages?after=<id>&limit=<n>   (Bearer token is optional; adds viewer balance)
  *   POST /api/messages          { body, client } (Bearer token)
+ *                               Text, /flex, /gift, /help, and owner commands.
  */
 
 const SITE_PASSWORD_FALLBACK = "515";
@@ -28,6 +29,12 @@ const PACK_TIERS = [
   { payout: 5150, chance: 180 },
   { payout: 51500, chance: 20 },
 ];
+
+// The owner can be changed with the OWNER_USERNAMES secret (comma-separated).
+const OWNER_NAMES_FALLBACK = ["hyvn"];
+const EVENT_KINDS = new Set(["gift", "grant", "set", "take", "reset"]);
+const MONEY_COMMANDS = new Set(["/gift", "/give", "/set", "/take", "/reset"]);
+const MAX_WONS_AMOUNT = 999_999_999_999;
 
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const PBKDF2_ITERATIONS = 100000;
@@ -345,6 +352,105 @@ async function hashIp(request) {
   ).join("");
 }
 
+/* ---------- Owner, wons and command helpers ---------- */
+
+function ownerNameSet(env) {
+  const configured =
+    typeof env.OWNER_USERNAMES === "string" ? env.OWNER_USERNAMES : "";
+  const names = configured.trim()
+    ? configured.split(",")
+    : OWNER_NAMES_FALLBACK;
+  return new Set(
+    names
+      .map((name) =>
+        String(name).normalize("NFC").trim().replace(/^@/, "").toLowerCase()
+      )
+      .filter(Boolean)
+  );
+}
+
+function isOwnerUser(username, env) {
+  return ownerNameSet(env).has(
+    String(username).normalize("NFC").trim().toLowerCase()
+  );
+}
+
+function publicUser(username, balance, env) {
+  return {
+    username,
+    balance,
+    isOwner: isOwnerUser(username, env),
+  };
+}
+
+function formatWonText(value) {
+  const number = Number(value);
+  const amount = Number.isFinite(number) && number > 0 ? Math.round(number) : 0;
+  return `₩${String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`;
+}
+
+function parseWonAmount(raw, options = {}) {
+  if (typeof raw !== "string") {
+    return null;
+  }
+  const compact = raw.replace(/,/g, "");
+  if (!/^\d{1,12}$/.test(compact)) {
+    return null;
+  }
+  const amount = Number(compact);
+  if (!Number.isSafeInteger(amount) || amount > MAX_WONS_AMOUNT) {
+    return null;
+  }
+  if (amount === 0 && !options.allowZero) {
+    return null;
+  }
+  return amount;
+}
+
+async function findUserByUsername(env, rawName) {
+  const name = String(rawName || "")
+    .normalize("NFC")
+    .trim()
+    .replace(/^@/, "");
+  if (!name) {
+    return null;
+  }
+  const row = await env.DB.prepare(
+    "SELECT id, username, balance FROM users WHERE username_key = ?"
+  )
+    .bind(name.toLowerCase())
+    .first();
+  if (!row) {
+    return null;
+  }
+  return {
+    id: Number(row.id),
+    username: String(row.username),
+    balance: Number(row.balance),
+  };
+}
+
+function helpText(isOwner) {
+  const lines = [
+    "COMMANDS",
+    "/flex — show your real wons in chat.",
+    "/gift username amount — give wons to another player (example: /gift arjun 500).",
+    "/help — show this list.",
+  ];
+  if (isOwner) {
+    lines.push(
+      "",
+      "OWNER COMMANDS",
+      "/give username amount — add wons. Use your own name to add to yourself.",
+      "/set username amount — set a player's wons to an exact amount.",
+      "/take username amount — remove wons from a player.",
+      "/reset username — set a player back to ₩10,000.",
+      "/users — list all accounts and their wons."
+    );
+  }
+  return lines.join("\n");
+}
+
 /* ---------- Accounts and sessions ---------- */
 
 function bearerToken(request) {
@@ -487,7 +593,7 @@ async function handleRegister(request, env) {
   return json(
     {
       token,
-      user: { username, balance: STARTING_BALANCE },
+      user: publicUser(username, STARTING_BALANCE, env),
       recentOpens: [],
     },
     { status: 201 }
@@ -539,7 +645,7 @@ async function handleLogin(request, env) {
   const recentOpens = await getRecentOpens(env, user.id);
   return json({
     token,
-    user: { username: user.username, balance: user.balance },
+    user: publicUser(user.username, user.balance, env),
     recentOpens,
   });
 }
@@ -568,7 +674,7 @@ async function handleMe(request, env) {
   }
   const recentOpens = await getRecentOpens(env, user.id);
   return json({
-    user: { username: user.username, balance: user.balance },
+    user: publicUser(user.username, user.balance, env),
     recentOpens,
   });
 }
@@ -644,7 +750,42 @@ async function handleGambleOpen(request, env) {
 
 /* ---------- Chat ---------- */
 
-async function handleGetMessages(url, env) {
+function messageFromRow(row) {
+  const base = {
+    id: Number(row.id),
+    username: String(row.username),
+    body: String(row.body),
+    client: String(row.client),
+    createdAt: Number(row.created_at),
+    kind: "text",
+    amount: null,
+    target: null,
+  };
+
+  const storedKind = typeof row.kind === "string" ? row.kind : "text";
+  const rawAmount = row.amount;
+  const storedAmount =
+    rawAmount === null || rawAmount === undefined ? NaN : Number(rawAmount);
+  const amountOk = Number.isInteger(storedAmount) && storedAmount >= 0;
+
+  if (storedKind === "flex" && amountOk) {
+    base.kind = "flex";
+    base.amount = storedAmount;
+  } else if (
+    EVENT_KINDS.has(storedKind) &&
+    amountOk &&
+    typeof row.body === "string" &&
+    row.body.length > 0
+  ) {
+    base.kind = storedKind;
+    base.amount = storedAmount;
+    base.target = String(row.body);
+  }
+
+  return base;
+}
+
+async function handleGetMessages(request, url, env) {
   const afterRaw = url.searchParams.get("after");
   let after = 0;
   if (afterRaw !== null) {
@@ -694,28 +835,22 @@ async function handleGetMessages(url, env) {
   const rawTotal = countResult && countResult.results && countResult.results[0];
   const total = Number(rawTotal && rawTotal.total);
 
-  const messages = rows.map((row) => {
-    const flexAmount = Number(row.amount);
-    const isFlex =
-      row.kind === "flex" &&
-      row.amount !== null &&
-      row.amount !== undefined &&
-      Number.isInteger(flexAmount) &&
-      flexAmount >= 0;
-    return {
-      id: Number(row.id),
-      username: String(row.username),
-      body: String(row.body),
-      client: String(row.client),
-      createdAt: Number(row.created_at),
-      kind: isFlex ? "flex" : "text",
-      amount: isFlex ? flexAmount : null,
-    };
-  });
+  const messages = rows.map(messageFromRow);
+
+  // Polling clients send their token so their wallet stays up to date after
+  // gifts and owner commands. A missing or old token is still fine for reading.
+  let viewer = null;
+  if (bearerToken(request)) {
+    const sessionUser = await getSessionUser(request, env);
+    if (sessionUser) {
+      viewer = publicUser(sessionUser.username, sessionUser.balance, env);
+    }
+  }
 
   return json({
     messages,
     total: Number.isFinite(total) ? total : messages.length,
+    viewer,
   });
 }
 
@@ -743,13 +878,120 @@ async function handlePostMessage(request, env) {
     return fail(400, "Messages can have up to 400 characters.");
   }
 
+  const isOwner = isOwnerUser(user.username, env);
+  const parts = text.split(/\s+/);
+  const command = parts[0].startsWith("/") ? parts[0].toLowerCase() : "";
+  const args = parts.slice(1);
+
+  // These two commands answer only the person who typed them.
+  if (command === "/help") {
+    return json({
+      reply: { kind: "help", text: helpText(isOwner) },
+      user: publicUser(user.username, user.balance, env),
+    });
+  }
+
+  if (command === "/users") {
+    if (!isOwner) {
+      return fail(403, "Only the owner can use /users.");
+    }
+    const result = await env.DB.prepare(
+      "SELECT username, balance FROM users ORDER BY id ASC LIMIT 100"
+    ).all();
+    const rows = Array.isArray(result.results) ? result.results : [];
+    const lines = rows.map(
+      (row, index) =>
+        `${index + 1}. ${String(row.username)} — ${formatWonText(Number(row.balance))}`
+    );
+    const replyText = rows.length
+      ? `ACCOUNTS (${rows.length}${rows.length === 100 ? "+" : ""})\n${lines.join("\n")}`
+      : "No accounts yet.";
+    return json({
+      reply: { kind: "users", text: replyText },
+      user: publicUser(user.username, user.balance, env),
+    });
+  }
+
   let kind = "text";
   let amount = null;
+  let target = null;
   let body = text;
-  if (text.toLowerCase() === "/flex") {
+  let ownerAction = false;
+
+  if (command === "/flex" && args.length === 0) {
     kind = "flex";
     amount = user.balance;
     body = `FLEXED ${amount}`;
+  } else if (MONEY_COMMANDS.has(command)) {
+    const isOwnerCommand = command !== "/gift";
+    if (isOwnerCommand && !isOwner) {
+      return fail(403, `Only the owner can use ${command}.`);
+    }
+
+    if (command === "/reset") {
+      if (args.length !== 1) {
+        return fail(400, "Use /reset username.");
+      }
+    } else if (args.length !== 2) {
+      return fail(
+        400,
+        `Use ${command} username amount. Example: ${command} arjun 1000`
+      );
+    }
+
+    const targetName = (args[0] || "").replace(/^@/, "");
+    target = await findUserByUsername(env, targetName);
+    if (!target) {
+      return fail(404, `No account named "${targetName}".`);
+    }
+
+    if (command === "/reset") {
+      kind = "reset";
+      amount = STARTING_BALANCE;
+    } else {
+      amount = parseWonAmount(args[1], { allowZero: command === "/set" });
+      if (amount === null) {
+        return fail(
+          400,
+          command === "/set"
+            ? "Use a whole number of wons, like 0 or 1000."
+            : "Use a whole number of wons above 0, like 1000."
+        );
+      }
+
+      if (command === "/gift") {
+        if (target.id === user.id) {
+          return fail(400, "You cannot gift yourself.");
+        }
+        if (user.balance < amount) {
+          return fail(
+            400,
+            `Not enough wons. You have ${formatWonText(user.balance)}.`
+          );
+        }
+        kind = "gift";
+      } else if (command === "/give") {
+        kind = "grant";
+        ownerAction = true;
+      } else if (command === "/set") {
+        kind = "set";
+        ownerAction = true;
+      } else if (command === "/take") {
+        if (target.balance < amount) {
+          return fail(
+            400,
+            `${target.username} only has ${formatWonText(target.balance)} wons.`
+          );
+        }
+        kind = "take";
+        ownerAction = true;
+      }
+    }
+
+    if (kind === "reset") {
+      ownerAction = true;
+    }
+    body = target.username;
   }
 
   const ipHash = await hashIp(request);
@@ -792,6 +1034,97 @@ async function handlePostMessage(request, env) {
     );
   }
 
+  let actingBalance = user.balance;
+
+  if (kind === "gift") {
+    // Take the wons first with a balance check, so the sender can never go below 0.
+    const debit = await env.DB.prepare(
+      "UPDATE users SET balance = balance - ? WHERE id = ? AND balance >= ? RETURNING balance"
+    )
+      .bind(amount, user.id, amount)
+      .all();
+    const debited =
+      debit && Array.isArray(debit.results) ? debit.results[0] : null;
+    if (!debited) {
+      return fail(
+        400,
+        `Not enough wons. You have ${formatWonText(user.balance)}.`
+      );
+    }
+    actingBalance = Number(debited.balance);
+
+    let credited = null;
+    try {
+      const credit = await env.DB.prepare(
+        "UPDATE users SET balance = balance + ? WHERE id = ? RETURNING balance"
+      )
+        .bind(amount, target.id)
+        .all();
+      credited =
+        credit && Array.isArray(credit.results) ? credit.results[0] : null;
+    } catch (creditError) {
+      console.error("515 gift credit failed", creditError);
+    }
+
+    if (!credited) {
+      // Put the wons back if the other account could not be paid.
+      await env.DB.prepare(
+        "UPDATE users SET balance = balance + ? WHERE id = ?"
+      )
+        .bind(amount, user.id)
+        .run();
+      throw new Error("The gift could not be sent.");
+    }
+  } else if (ownerAction) {
+    let changed = null;
+
+    if (kind === "grant") {
+      const result = await env.DB.prepare(
+        "UPDATE users SET balance = balance + ? WHERE id = ? RETURNING balance"
+      )
+        .bind(amount, target.id)
+        .all();
+      changed =
+        result && Array.isArray(result.results) ? result.results[0] : null;
+    } else if (kind === "take") {
+      const result = await env.DB.prepare(
+        "UPDATE users SET balance = balance - ? WHERE id = ? AND balance >= ? RETURNING balance"
+      )
+        .bind(amount, target.id, amount)
+        .all();
+      changed =
+        result && Array.isArray(result.results) ? result.results[0] : null;
+      if (!changed) {
+        return fail(400, `${target.username} no longer has that many wons.`);
+      }
+    } else {
+      const result = await env.DB.prepare(
+        "UPDATE users SET balance = ? WHERE id = ? RETURNING balance"
+      )
+        .bind(amount, target.id)
+        .all();
+      changed =
+        result && Array.isArray(result.results) ? result.results[0] : null;
+    }
+
+    if (!changed) {
+      throw new Error("The owner command could not update the account.");
+    }
+
+    if (target.id === user.id) {
+      actingBalance = Number(changed.balance);
+    } else {
+      const fresh = await env.DB.prepare(
+        "SELECT balance FROM users WHERE id = ?"
+      )
+        .bind(user.id)
+        .first();
+      if (fresh) {
+        actingBalance = Number(fresh.balance);
+      }
+    }
+  }
+
   const result = await env.DB.prepare(
     "INSERT INTO messages (username, body, client, ip_hash, created_at, kind, amount) VALUES (?, ?, ?, ?, ?, ?, ?)"
   )
@@ -813,7 +1146,9 @@ async function handlePostMessage(request, env) {
         createdAt: now,
         kind,
         amount,
+        target: EVENT_KINDS.has(kind) ? target.username : null,
       },
+      user: publicUser(user.username, actingBalance, env),
     },
     { status: 201 }
   );
@@ -861,7 +1196,7 @@ async function handleApi(request, env) {
   }
   if (pathname === "/api/messages") {
     if (request.method === "GET") {
-      return handleGetMessages(url, env);
+      return handleGetMessages(request, url, env);
     }
     if (request.method === "POST") {
       return handlePostMessage(request, env);

@@ -482,6 +482,20 @@ p {
   color: var(--text);
 }
 
+.account-line .owner-tag {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 3px;
+  border: 1px solid var(--yellow);
+  color: var(--yellow);
+  font-size: 8px;
+  font-weight: bold;
+  letter-spacing: 0.06em;
+  line-height: 1.35;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+
 .top-ticker {
   flex: none;
   padding: 4px 10px;
@@ -855,6 +869,52 @@ p {
   color: #ffffff;
 }
 
+.cmd-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+  padding: 8px 10px;
+  border: 2px dashed var(--green);
+  background: #06170a;
+  color: #b8ffb8;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.cmd-tag {
+  padding: 1px 6px;
+  background: var(--green);
+  color: #000000;
+  font-size: 10px;
+  font-weight: bold;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+
+.cmd-copy strong {
+  color: #ffffff;
+}
+
+.cmd-box[data-kind="grant"],
+.cmd-box[data-kind="set"],
+.cmd-box[data-kind="take"],
+.cmd-box[data-kind="reset"] {
+  border-color: #ff8f8f;
+  background: #1a0505;
+  color: #ffc4c4;
+}
+
+.cmd-box[data-kind="grant"] .cmd-tag,
+.cmd-box[data-kind="set"] .cmd-tag,
+.cmd-box[data-kind="take"] .cmd-tag,
+.cmd-box[data-kind="reset"] .cmd-tag {
+  background: #ff8f8f;
+  color: #000000;
+}
+
 .empty-state {
   position: absolute;
   inset: 0;
@@ -905,6 +965,55 @@ p {
   flex: none;
   padding: 10px 0 max(10px, env(safe-area-inset-bottom));
   border-top: 1px solid var(--line-2);
+}
+
+.command-reply {
+  margin-bottom: 9px;
+  border: 2px solid var(--line-2);
+  background: #0a0a0a;
+}
+
+.command-reply-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--line);
+  background: #151515;
+}
+
+.command-reply-title {
+  color: var(--yellow);
+  font-size: 10px;
+  font-weight: bold;
+  letter-spacing: 0.1em;
+}
+
+.command-reply-close {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font-size: 10px;
+  text-decoration: underline;
+}
+
+.command-reply-close:hover {
+  color: #ffffff;
+}
+
+.command-reply-text {
+  max-height: 170px;
+  margin: 0;
+  padding: 8px 9px;
+  overflow-y: auto;
+  color: #d6d6d6;
+  font: 11px/1.6 var(--font);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: #555 #000;
 }
 
 .composer {
@@ -973,6 +1082,14 @@ p {
 
 .composer-hint b {
   color: var(--muted);
+}
+
+.owner-hint {
+  color: #ffb3b3;
+}
+
+.owner-hint b {
+  color: #ff8f8f;
 }
 
 /* About page */
@@ -1421,6 +1538,10 @@ p {
 
   .composer-hint {
     font-size: 9px;
+  }
+
+  .command-reply-text {
+    max-height: 120px;
   }
 
   .site-footer {

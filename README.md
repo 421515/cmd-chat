@@ -11,9 +11,15 @@
 3. New accounts start with **₩10,000**. The balance is always shown at the top right.
 4. The side tabs are **Chat**, **About** and **Gamble**.
 5. In Chat, type `/flex` as a whole message. The server reads your real balance and posts a flex message. Every logged-in user can see it.
-6. In Gamble, open a **515 Pack** for **₩515**. Each pack pays one random prize: ₩0 (40%), ₩100 (25%), ₩250 (20%), ₩515 (10%), ₩1,030 (3%), ₩5,150 (1.8%) or ₩51,500 (0.2%).
+6. Type `/gift username amount` (for example, `/gift arjun 500`) to give wons to another player. Type `/help` to see the command list.
+7. The owner account has more commands: `/give username amount` adds wons (use your own name to add to yourself), `/set username amount` sets an exact balance, `/take username amount` removes wons, `/reset username` sets a player back to ₩10,000, and `/users` lists all accounts and balances. Owner commands show up in the chat as `*** OWNER ***` messages.
+8. In Gamble, open a **515 Pack** for **₩515**. Each pack pays one random prize: ₩0 (40%), ₩100 (25%), ₩250 (20%), ₩515 (10%), ₩1,030 (3%), ₩5,150 (1.8%) or ₩51,500 (0.2%).
 
 Wons are play money. They have no real value. Chat messages and balances are stored on the server. Passwords are stored as PBKDF2-SHA-256 hashes, and login tokens are stored as SHA-256 hashes.
+
+## Owner commands
+
+The owner name defaults to `hyvn`. To use another account name, set an `OWNER_USERNAMES` variable in Sites with a comma-separated list. The server checks the owner on every owner command, so nobody can get owner commands by editing the page.
 
 ## Site password
 
@@ -47,8 +53,8 @@ npm run check
 | `POST` | `/api/logout` | End the current session. Needs `Authorization: Bearer <token>`. |
 | `GET` | `/api/me` | Get the user, balance and last 10 packs. Needs a token. |
 | `POST` | `/api/gamble/open` | Buy and open one 515 Pack. Needs a token. |
-| `GET` | `/api/messages?after=<id>&limit=<n>` | Get the latest messages or messages newer than an id. |
-| `POST` | `/api/messages` | Send `{ "body": "...", "client": "<uuid>" }` with a token. `body: "/flex"` posts the real balance. |
+| `GET` | `/api/messages?after=<id>&limit=<n>` | Get the latest messages or messages newer than an id. With a token, also returns the viewer's current balance. |
+| `POST` | `/api/messages` | Send `{ "body": "...", "client": "<uuid>" }` with a token. Handles text, `/flex`, `/gift`, `/help`, and owner commands. |
 
 Limits: message up to 400 characters, 10 posts per 10 seconds and 40 per minute for each IP address. API responses allow cross-origin calls so GitHub Pages can use a separately hosted API.
 
