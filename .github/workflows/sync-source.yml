@@ -1,0 +1,46 @@
+name: Sync 515 source
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the site
+        uses: actions/checkout@v4
+
+      - name: Fetch verified source files
+        run: |
+          set -euo pipefail
+          base="https://cmd-chat-4lreps-preview.freebuff.site/__source"
+          curl -fsSL --retry 8 --retry-all-errors --retry-delay 3 "$base/worker.js?run=${{ github.run_id }}" -o worker.js
+          curl -fsSL --retry 8 --retry-all-errors --retry-delay 3 "$base/index.html?run=${{ github.run_id }}" -o public/index.html
+          curl -fsSL --retry 8 --retry-all-errors --retry-delay 3 "$base/app.js?run=${{ github.run_id }}" -o public/app.js
+          curl -fsSL --retry 8 --retry-all-errors --retry-delay 3 "$base/styles.css?run=${{ github.run_id }}" -o public/styles.css
+          curl -fsSL --retry 8 --retry-all-errors --retry-delay 3 "$base/README.txt?run=${{ github.run_id }}" -o README.md
+          sha256sum -c <<'EOF'
+          6d50eb3ef690a6a2f5ef89b9e829bfdd14d195737d8de830f2b2363fae73c5bd  worker.js
+          7f3e2ccd636091ae795e00b4b4414a4f2882941622251a60abc9f8862fdc09a5  public/index.html
+          0963cb98d7fc88d5bba57db401e0d49bcedd2bd99f01efce8e1e1687b746586b  public/app.js
+          419ee6032a3357b28550437e7c2d66783965003a0250e4c5e393e70ca8a7dad7  public/styles.css
+          87a4f6fcfbd8a34e67cea933e1aa68a0ffee5e072f0c4c874c2d0d3ebe841d49  README.md
+          EOF
+
+      - name: Commit synced files
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add worker.js public/index.html public/app.js public/styles.css README.md
+          if git diff --cached --quiet; then
+            echo "No file changes to commit."
+          else
+            git commit -m "Deploy leaderboards and profiles"
+            git push
+          fi
