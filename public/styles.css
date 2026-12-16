@@ -1284,6 +1284,163 @@ p {
   text-align: right;
 }
 
+.flip-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 14px;
+  border: 1px solid var(--line-2);
+  background: var(--panel);
+}
+
+.flip-art {
+  flex: none;
+  width: 104px;
+  display: flex;
+  justify-content: center;
+  padding-top: 20px;
+  perspective: 400px;
+}
+
+.flip-coin {
+  width: 88px;
+  height: 88px;
+  display: grid;
+  place-items: center;
+  border: 3px double #ff8a8a;
+  border-radius: 50%;
+  background: #2a0000;
+  color: #ffb3b3;
+  font: bold 17px/1 var(--serif);
+  letter-spacing: 0.04em;
+  text-align: center;
+  user-select: none;
+}
+
+.flip-coin[data-side="heads"] {
+  border-color: var(--yellow);
+  background: #1a1600;
+  color: var(--yellow);
+}
+
+.flip-coin[data-side="tails"] {
+  border-color: #8fb8ff;
+  background: #081326;
+  color: #8fb8ff;
+}
+
+.flip-coin.is-flipping {
+  animation: coin-spin 0.65s linear;
+}
+
+.flip-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.flip-info h2 {
+  margin-top: 0;
+}
+
+.flip-info > p {
+  margin: 0 0 9px;
+  color: #d6d6d6;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.flip-form {
+  margin: 0;
+}
+
+.flip-row {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.flip-field label,
+.flip-side legend {
+  display: block;
+  margin-bottom: 4px;
+  padding: 0;
+  color: var(--text);
+  font-size: 12px;
+}
+
+.flip-amount {
+  display: block;
+  width: 160px;
+  padding: 7px 8px;
+  border: 2px solid;
+  border-color: #444444 #777777 #777777 #444444;
+  border-radius: 0;
+  outline: 0;
+  background: #000000;
+  color: #ffffff;
+  font: 13px/1.4 var(--font);
+}
+
+.flip-amount:focus {
+  border-color: var(--yellow);
+}
+
+.flip-side {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.flip-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 6px;
+  padding: 5px 8px;
+  border: 2px solid #444444;
+  background: #151515;
+  color: var(--link);
+  font-size: 12px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.flip-choice:hover {
+  background: #232323;
+  color: #ffffff;
+}
+
+.flip-choice input {
+  margin: 0;
+  accent-color: #ff3b3b;
+}
+
+.flip-choice:has(input:checked) {
+  border-color: var(--yellow);
+  background: #1a1600;
+  color: var(--yellow);
+}
+
+.flip-chance {
+  margin: 8px 0 0 !important;
+  color: var(--yellow) !important;
+  font-size: 12px !important;
+  font-weight: bold;
+}
+
+.flip-note {
+  margin: 4px 0 9px !important;
+  color: var(--dim) !important;
+  font-size: 11px !important;
+  line-height: 1.5 !important;
+}
+
+.flip-box .form-error {
+  margin-top: 10px;
+}
+
 .pack-history {
   margin: 8px 0 0;
   padding: 0;
@@ -1389,6 +1546,18 @@ p {
   50%,
   100% {
     opacity: 0.25;
+  }
+}
+
+@keyframes coin-spin {
+  0% {
+    transform: rotateY(0deg) scale(1);
+  }
+  50% {
+    transform: rotateY(540deg) scale(1.08);
+  }
+  100% {
+    transform: rotateY(1080deg) scale(1);
   }
 }
 
@@ -1534,6 +1703,29 @@ p {
 
   .pack-art-mark {
     font-size: 50px;
+  }
+
+  .flip-box {
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px;
+  }
+
+  .flip-art {
+    width: auto;
+    justify-content: flex-start;
+    padding-top: 0;
+  }
+
+  .flip-coin {
+    width: 72px;
+    height: 72px;
+    font-size: 14px;
+  }
+
+  .flip-amount {
+    width: 100%;
+    max-width: 220px;
   }
 
   .composer-hint {

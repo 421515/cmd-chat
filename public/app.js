@@ -32,7 +32,7 @@
   const CLIENT_KEY = "site515.clientId";
   const TABS = ["chat", "about", "gamble"];
   const EVENT_KINDS = new Set(["gift", "grant", "set", "take", "reset"]);
-  const REPLY_TITLES = { help: "COMMANDS", users: "ACCOUNTS" };
+  const REPLY_TITLES = { help: "COMMANDS", users: "ACCOUNTS", owner: "OWNER" };
 
   const rawConfig = window.CMD_CHAT_CONFIG || {};
   const API_BASE =
@@ -121,6 +121,15 @@
     packResult: byId("pack-result"),
     gambleError: byId("gamble-error"),
     packHistory: byId("pack-history"),
+    flipBalance: byId("flip-balance"),
+    flipForm: byId("flip-form"),
+    flipAmount: byId("flip-amount"),
+    flipChance: byId("flip-chance"),
+    flipButton: byId("flip-button"),
+    flipResult: byId("flip-result"),
+    flipError: byId("flip-error"),
+    flipCoin: byId("flip-coin"),
+    flipCoinFace: byId("flip-coin-face"),
   };
 
   function createId() {
@@ -198,6 +207,7 @@
     unread: 0,
     sending: false,
     openingPack: false,
+    flipping: false,
     walletEpoch: 0,
   };
 
@@ -667,6 +677,11 @@
       els.openPackButton.textContent = "Opening...";
       return;
     }
+    if (state.flipping) {
+      els.openPackButton.disabled = true;
+      els.openPackButton.textContent = "Flipping coin...";
+      return;
+    }
     if (!state.user || state.user.balance < PACK_COST) {
       els.openPackButton.disabled = true;
       els.openPackButton.textContent = "Not enough wons (need ₩515)";
@@ -684,7 +699,9 @@
     els.ownerTag.hidden = !isOwner;
     els.ownerHint.hidden = !isOwner;
     els.gambleBalance.textContent = formatWon(balance);
+    els.flipBalance.textContent = formatWon(balance);
     renderGambleButton();
+    renderFlipButton();
   }
 
   function enterSite(data) {
@@ -776,8 +793,14 @@
     updateEmptyState();
     updateComposerState();
     hideGambleMessages();
+    hideFlipMessages();
+    resetFlipCoin();
+    els.flipForm.reset();
+    updateFlipChance();
     state.openingPack = false;
+    state.flipping = false;
     renderGambleButton();
+    renderFlipButton();
   }
 
   /* ---------- Gamble ---------- */
@@ -849,7 +872,12 @@
   }
 
   async function handleOpenPack() {
-    if (state.screen !== "site" || state.openingPack || !state.user) {
+    if (
+      state.screen !== "site" ||
+      state.openingPack ||
+      state.flipping ||
+      !state.user
+    ) {
       return;
     }
     if (state.user.balance < PACK_COST) {
@@ -860,7 +888,10 @@
     state.walletEpoch += 1;
     state.openingPack = true;
     hideGambleMessages();
+    hideFlipMessages();
+    resetFlipCoin();
     renderGambleButton();
+    renderFlipButton();
 
     try {
       const data = await api("/api/gamble/open", { method: "POST" });
@@ -896,6 +927,166 @@
       );
     } finally {
       state.openingPack = false;
+      renderGambleButton();
+      renderFlipButton();
+    }
+  }
+
+  function delay(ms) {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }
+
+  function flipChanceFor(amount) {
+    if (!Number.isFinite(amount) || amount < 10000) {
+      return 50;
+    }
+    const digits = String(Math.floor(amount)).length;
+    return Math.max(5, 50 - 5 * Math.max(0, digits - 4));
+  }
+
+  function parseBetAmount(raw) {
+    const compact = String(raw || "").replace(/,/g, "").trim();
+    if (!/^\d{1,12}$/.test(compact)) {
+      return null;
+    }
+    const amount = Number(compact);
+    if (!Number.isSafeInteger(amount) || amount < 1) {
+      return null;
+    }
+    return amount;
+  }
+
+  function hideFlipMessages() {
+    setFormMessage(els.flipError, "");
+    els.flipResult.hidden = true;
+    els.flipResult.textContent = "";
+    els.flipResult.removeAttribute("data-outcome");
+  }
+
+  function resetFlipCoin() {
+    els.flipCoin.classList.remove("is-flipping");
+    els.flipCoin.removeAttribute("data-side");
+    els.flipCoinFace.textContent = "?";
+  }
+
+  function renderFlipButton() {
+    els.flipButton.disabled = state.flipping || state.openingPack;
+    els.flipButton.textContent = state.flipping ? "Flipping..." : "Flip coin";
+  }
+
+  function updateFlipChance() {
+    const amount = parseBetAmount(els.flipAmount.value);
+    els.flipChance.textContent = `Win chance: ${flipChanceFor(amount)}%`;
+  }
+
+  function showFlipResult(data) {
+    const landed = data.landed === "heads" ? "Heads" : "Tails";
+    const picked = data.side === "heads" ? "heads" : "tails";
+    const amount = formatWon(data.amount);
+    const title = document.createElement("b");
+    const copy = document.createElement("span");
+    if (data.win) {
+      title.textContent = `It landed on ${landed}! You win!`;
+      copy.textContent = `You won ${formatWon(data.payout)} (double your ${amount} bet, ${formatWon(data.amount)} profit). Your balance is ${formatWon(data.balance)}.`;
+    } else {
+      title.textContent = `It landed on ${landed}. You lose.`;
+      copy.textContent = `You picked ${picked} with a ${data.chance}% chance. You lost ${amount}. Your balance is ${formatWon(data.balance)}.`;
+    }
+    els.flipResult.replaceChildren(title, copy);
+    els.flipResult.dataset.outcome = data.win ? "win" : "loss";
+    els.flipResult.hidden = false;
+    els.flipCoin.dataset.side = data.landed;
+    els.flipCoinFace.textContent = data.landed.toUpperCase();
+  }
+
+  async function handleFlipSubmit(event) {
+    event.preventDefault();
+    if (
+      state.screen !== "site" ||
+      state.flipping ||
+      state.openingPack ||
+      !state.user
+    ) {
+      return;
+    }
+
+    const amount = parseBetAmount(els.flipAmount.value);
+    if (amount === null) {
+      setFormMessage(els.flipError, "Use a whole number of wons above 0, like 100.");
+      els.flipAmount.focus({ preventScroll: true });
+      return;
+    }
+
+    const picked = els.flipForm.querySelector('input[name="side"]:checked');
+    if (!picked) {
+      setFormMessage(els.flipError, "Pick heads or tails.");
+      return;
+    }
+
+    if (state.user.balance < amount) {
+      setFormMessage(
+        els.flipError,
+        `Not enough wons. You have ${formatWon(state.user.balance)}.`
+      );
+      return;
+    }
+
+    state.walletEpoch += 1;
+    state.flipping = true;
+    hideGambleMessages();
+    hideFlipMessages();
+    renderFlipButton();
+    renderGambleButton();
+    els.flipCoin.classList.remove("is-flipping");
+    void els.flipCoin.offsetWidth;
+    els.flipCoin.classList.add("is-flipping");
+    els.flipCoin.removeAttribute("data-side");
+    els.flipCoinFace.textContent = "?";
+
+    try {
+      const [data] = await Promise.all([
+        api("/api/gamble/flip", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ amount, side: picked.value }),
+        }),
+        delay(650),
+      ]);
+
+      if (
+        !data ||
+        typeof data.win !== "boolean" ||
+        (data.landed !== "heads" && data.landed !== "tails") ||
+        !Number.isInteger(data.amount) ||
+        data.amount < 1 ||
+        !Number.isInteger(data.chance) ||
+        !Number.isInteger(data.payout) ||
+        data.payout < 0 ||
+        !Number.isInteger(data.balance) ||
+        data.balance < 0
+      ) {
+        throw new ApiError("The server sent an invalid reply.", 502);
+      }
+
+      state.user.balance = data.balance;
+      updateAccountUi();
+      showFlipResult(data);
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        expireSession("Your session ended. Enter the site password again.");
+        return;
+      }
+      setFormMessage(
+        els.flipError,
+        error instanceof ApiError
+          ? error.message
+          : "Something went wrong. Try again."
+      );
+      resetFlipCoin();
+    } finally {
+      state.flipping = false;
+      els.flipCoin.classList.remove("is-flipping");
+      renderFlipButton();
       renderGambleButton();
     }
   }
@@ -1042,6 +1233,7 @@
         walletEpoch === state.walletEpoch &&
         !state.sending &&
         !state.openingPack &&
+        !state.flipping &&
         data.viewer
       ) {
         const viewer = cleanUser(data.viewer);
@@ -1486,6 +1678,14 @@
     }
 
     els.openPackButton.addEventListener("click", handleOpenPack);
+    els.flipForm.addEventListener("submit", handleFlipSubmit);
+    els.flipAmount.addEventListener("input", () => {
+      setFormMessage(els.flipError, "");
+      updateFlipChance();
+    });
+    for (const radio of els.flipForm.querySelectorAll('input[name="side"]')) {
+      radio.addEventListener("change", () => setFormMessage(els.flipError, ""));
+    }
     els.messageForm.addEventListener("submit", handleMessageSubmit);
     els.messageInput.addEventListener("input", handleMessageInput);
     els.messageInput.addEventListener("keydown", handleMessageKeydown);

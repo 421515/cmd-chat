@@ -12,9 +12,10 @@
  *   POST /api/logout            (Bearer token)
  *   GET  /api/me                (Bearer token)
  *   POST /api/gamble/open       (Bearer token)
+ *   POST /api/gamble/flip       { amount, side } (Bearer token)
  *   GET  /api/messages?after=<id>&limit=<n>   (Bearer token is optional; adds viewer balance)
  *   POST /api/messages          { body, client } (Bearer token)
- *                               Text, /flex, /gift, /help, and owner commands.
+ *                               Text, /flex, /gift, /help, and private owner commands.
  */
 
 const SITE_PASSWORD_FALLBACK = "515";
@@ -29,6 +30,10 @@ const PACK_TIERS = [
   { payout: 5150, chance: 180 },
   { payout: 51500, chance: 20 },
 ];
+const FLIP_START_AMOUNT = 10000;
+const FLIP_BASE_CHANCE = 50;
+const FLIP_DROP_PER_STEP = 5;
+const FLIP_MIN_CHANCE = 5;
 
 // The owner can be changed with the OWNER_USERNAMES secret (comma-separated).
 const OWNER_NAMES_FALLBACK = ["hyvn"];
@@ -441,6 +446,7 @@ function helpText(isOwner) {
     lines.push(
       "",
       "OWNER COMMANDS",
+      "These are private. Only you see the reply. They do not show in chat.",
       "/give username amount — add wons. Use your own name to add to yourself.",
       "/set username amount — set a player's wons to an exact amount.",
       "/take username amount — remove wons from a player.",
@@ -559,6 +565,16 @@ async function handleRegister(request, env) {
     return fail(400, passwordError);
   }
 
+  const usernameKey = username.toLowerCase();
+  const existing = await env.DB.prepare(
+    "SELECT 1 AS found FROM users WHERE username_key = ?"
+  )
+    .bind(usernameKey)
+    .first();
+  if (existing) {
+    return fail(409, "That username is taken. Pick another one.");
+  }
+
   const salt = randomHex(16);
   const hash = await hashPassword(password, salt);
   const now = Date.now();
@@ -570,7 +586,7 @@ async function handleRegister(request, env) {
     )
       .bind(
         username,
-        username.toLowerCase(),
+        usernameKey,
         hash,
         salt,
         STARTING_BALANCE,
@@ -705,6 +721,76 @@ function pickPayout() {
   return 0;
 }
 
+function flipChancePercent(amount) {
+  let steps = 0;
+  let threshold = FLIP_START_AMOUNT;
+  while (amount >= threshold) {
+    steps += 1;
+    threshold *= 10;
+  }
+  return Math.max(FLIP_MIN_CHANCE, FLIP_BASE_CHANCE - FLIP_DROP_PER_STEP * steps);
+}
+
+async function handleGambleFlip(request, env) {
+  if (request.method !== "POST") {
+    return fail(405, "Method not allowed.", { allow: "POST, OPTIONS" });
+  }
+  const user = await getSessionUser(request, env);
+  if (!user) {
+    return fail(401, "Log in to continue.");
+  }
+
+  const { payload, error } = await readJson(request);
+  if (error) {
+    return error;
+  }
+
+  const amountInput =
+    typeof payload.amount === "number" ? String(payload.amount) : payload.amount;
+  const amount = parseWonAmount(amountInput);
+  if (amount === null) {
+    return fail(400, "Use a whole number of wons above 0, like 100.");
+  }
+
+  const side =
+    typeof payload.side === "string"
+      ? payload.side.trim().toLowerCase()
+      : "";
+  if (side !== "heads" && side !== "tails") {
+    return fail(400, "Pick heads or tails.");
+  }
+
+  if (user.balance < amount) {
+    return fail(400, `Not enough wons. You have ${formatWonText(user.balance)}.`);
+  }
+
+  const chance = flipChancePercent(amount);
+  const win = secureRoll() < chance * 100;
+  const landed = win ? side : side === "heads" ? "tails" : "heads";
+  const payout = win ? amount * 2 : 0;
+  const change = win ? amount : -amount;
+
+  const result = await env.DB.prepare(
+    "UPDATE users SET balance = balance + ? WHERE id = ? AND balance >= ? RETURNING balance"
+  )
+    .bind(change, user.id, amount)
+    .all();
+  const row = result && Array.isArray(result.results) ? result.results[0] : null;
+  if (!row) {
+    return fail(400, `Not enough wons. You have ${formatWonText(user.balance)}.`);
+  }
+
+  return json({
+    win,
+    side,
+    landed,
+    amount,
+    chance,
+    payout,
+    balance: Number(row.balance),
+  });
+}
+
 async function handleGambleOpen(request, env) {
   if (request.method !== "POST") {
     return fail(405, "Method not allowed.", { allow: "POST, OPTIONS" });
@@ -811,18 +897,23 @@ async function handleGetMessages(request, url, env) {
     limit = Math.min(limit, MAX_LIMIT);
   }
 
+  // Older owner command boxes stay in the database, but they do not show in chat.
+  const visibleSql =
+    "kind NOT IN ('grant', 'set', 'take', 'reset')";
   const rowsStatement =
     after > 0
       ? env.DB.prepare(
-          "SELECT id, username, body, client, created_at, kind, amount FROM messages WHERE id > ? ORDER BY id ASC LIMIT ?"
+          `SELECT id, username, body, client, created_at, kind, amount FROM messages WHERE id > ? AND ${visibleSql} ORDER BY id ASC LIMIT ?`
         ).bind(after, limit)
       : env.DB.prepare(
-          "SELECT id, username, body, client, created_at, kind, amount FROM messages ORDER BY id DESC LIMIT ?"
+          `SELECT id, username, body, client, created_at, kind, amount FROM messages WHERE ${visibleSql} ORDER BY id DESC LIMIT ?`
         ).bind(limit);
 
   const [rowsResult, countResult] = await env.DB.batch([
     rowsStatement,
-    env.DB.prepare("SELECT COUNT(*) AS total FROM messages"),
+    env.DB.prepare(
+      `SELECT COUNT(*) AS total FROM messages WHERE ${visibleSql}`
+    ),
   ]);
 
   let rows = Array.isArray(rowsResult && rowsResult.results)
@@ -1035,6 +1126,7 @@ async function handlePostMessage(request, env) {
   }
 
   let actingBalance = user.balance;
+  let targetBalance = null;
 
   if (kind === "gift") {
     // Take the wons first with a balance check, so the sender can never go below 0.
@@ -1110,6 +1202,7 @@ async function handlePostMessage(request, env) {
     if (!changed) {
       throw new Error("The owner command could not update the account.");
     }
+    targetBalance = Number(changed.balance);
 
     if (target.id === user.id) {
       actingBalance = Number(changed.balance);
@@ -1123,6 +1216,35 @@ async function handlePostMessage(request, env) {
         actingBalance = Number(fresh.balance);
       }
     }
+  }
+
+  // Owner money commands are private. Only the owner sees this reply.
+  if (ownerAction) {
+    const isSelf = target.id === user.id;
+    const targetWon = formatWonText(targetBalance);
+    const amountWon = formatWonText(amount);
+    let replyText;
+    if (kind === "grant") {
+      replyText = isSelf
+        ? `Gave ${amountWon} to yourself. You now have ${targetWon}.`
+        : `Gave ${amountWon} to ${target.username}. ${target.username} now has ${targetWon}.`;
+    } else if (kind === "take") {
+      replyText = isSelf
+        ? `Took ${amountWon} from yourself. You now have ${targetWon}.`
+        : `Took ${amountWon} from ${target.username}. ${target.username} now has ${targetWon}.`;
+    } else if (kind === "set") {
+      replyText = isSelf
+        ? `Set your wons to ${targetWon}.`
+        : `Set ${target.username}'s wons to ${targetWon}.`;
+    } else {
+      replyText = isSelf
+        ? `Reset your wons to ${targetWon}.`
+        : `Reset ${target.username} to ${targetWon}.`;
+    }
+    return json({
+      reply: { kind: "owner", text: replyText },
+      user: publicUser(user.username, actingBalance, env),
+    });
   }
 
   const result = await env.DB.prepare(
@@ -1193,6 +1315,9 @@ async function handleApi(request, env) {
   }
   if (pathname === "/api/gamble/open") {
     return handleGambleOpen(request, env);
+  }
+  if (pathname === "/api/gamble/flip") {
+    return handleGambleFlip(request, env);
   }
   if (pathname === "/api/messages") {
     if (request.method === "GET") {

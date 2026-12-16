@@ -142,7 +142,7 @@
                 </form>
                 <p id="composer-error" class="form-error" role="alert" hidden></p>
                 <p class="composer-hint">Enter sends. Shift + Enter makes a new line. Commands: <b>/flex</b>, <b>/gift username amount</b>, <b>/help</b>.</p>
-                <p id="owner-hint" class="composer-hint owner-hint" hidden><b>Owner commands:</b> /give username amount · /set username amount · /take username amount · /reset username · /users</p>
+                <p id="owner-hint" class="composer-hint owner-hint" hidden><b>Owner commands (private, not shown in chat):</b> /give username amount · /set username amount · /take username amount · /reset username · /users</p>
               </div>
             </div>
           </section>
@@ -156,7 +156,7 @@
               <ul>
                 <li><b>Chat</b> is the main room. Everyone who logs in sees every message. Messages stay saved on the server.</li>
                 <li><b>Wons</b> are the money at the top right. Every new account starts with <b>₩10,000</b>. Wons are play money.</li>
-                <li><b>Gamble</b> lets you open a 515 pack for <b>₩515</b>. Each pack gives a random prize from ₩0 up to ₩51,500.</li>
+                <li><b>Gamble</b> lets you open a 515 pack for <b>₩515</b>. Each pack gives a random prize from ₩0 up to ₩51,500. You can also play <b>Flip</b>: bet wons on heads or tails and win double your bet if the coin lands on your side.</li>
                 <li><b>/flex</b> shows your real balance in the chat. Type it as a whole message. The server reads your balance, so nobody can fake it.</li>
               </ul>
               <hr>
@@ -172,6 +172,15 @@
                 <li>₩0 (40% chance)</li>
               </ul>
               <hr>
+              <h2>Flip chances</h2>
+              <p>Flip starts at a 50% chance. Each extra zero from ₩10,000 lowers the chance for your pick by 5%:</p>
+              <ul class="plain-list">
+                <li>Under ₩10,000: 50% chance</li>
+                <li>₩10,000 to ₩99,999: 45% chance</li>
+                <li>₩100,000 to ₩999,999: 40% chance</li>
+                <li>₩1,000,000 to ₩9,999,999: 35% chance</li>
+              </ul>
+              <hr>
               <h2>Rules</h2>
               <ul>
                 <li>Do not spam the chat.</li>
@@ -185,7 +194,7 @@
           <section id="tab-gamble" class="tab-panel" data-panel="gamble" aria-label="Gamble" hidden>
             <div class="panel-pad">
               <h1 class="page-heading">GAMBLE</h1>
-              <p class="page-sub">Open a pack and try your luck.</p>
+              <p class="page-sub">Open a 515 pack or flip a coin and try your luck.</p>
               <hr>
               <div class="gamble-layout">
                 <div class="pack-box">
@@ -216,6 +225,36 @@
                       <tr><td>₩0</td><td>40%</td></tr>
                     </tbody>
                   </table>
+                </div>
+              </div>
+              <hr>
+              <div class="flip-box" id="flip-game">
+                <div class="flip-art" aria-hidden="true">
+                  <div id="flip-coin" class="flip-coin">
+                    <span id="flip-coin-face" class="flip-coin-face">?</span>
+                  </div>
+                </div>
+                <div class="flip-info">
+                  <h2>Flip</h2>
+                  <p>Type a bet and pick heads or tails. If the coin lands on your side, you win double your bet. You have <b id="flip-balance">₩0</b>.</p>
+                  <form id="flip-form" class="flip-form" novalidate>
+                    <div class="flip-row">
+                      <div class="flip-field">
+                        <label for="flip-amount">Bet amount</label>
+                        <input id="flip-amount" class="flip-amount" name="amount" type="text" inputmode="numeric" maxlength="16" autocomplete="off" placeholder="100">
+                      </div>
+                      <fieldset class="flip-side">
+                        <legend>Pick a side</legend>
+                        <label class="flip-choice"><input type="radio" name="side" value="heads"><span>Heads</span></label>
+                        <label class="flip-choice"><input type="radio" name="side" value="tails"><span>Tails</span></label>
+                      </fieldset>
+                    </div>
+                    <p id="flip-chance" class="flip-chance">Win chance: 50%</p>
+                    <p class="flip-note">Base chance is 50%. Each extra zero from ₩10,000 lowers your pick by 5%: ₩10,000 is 45%, ₩100,000 is 40%, ₩1,000,000 is 35%.</p>
+                    <button id="flip-button" class="retro-button red-button big-button" type="submit">Flip coin</button>
+                  </form>
+                  <div id="flip-result" class="pack-result flip-result" role="status" aria-live="polite" hidden></div>
+                  <p id="flip-error" class="form-error" role="alert" hidden></p>
                 </div>
               </div>
               <hr>
