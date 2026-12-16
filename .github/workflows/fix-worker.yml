@@ -1,0 +1,20 @@
+name: Fix worker
+
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Patch worker
+        run: |
+          sed -i 's/cmd-chat:\${ipy`/cmd-chat:${ip}`/' worker.js
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add worker.js
+          git commit -m "Fix worker IP template string" || true
+          git push
