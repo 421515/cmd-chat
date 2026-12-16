@@ -1,0 +1,52 @@
+name: Apply 515 update
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Fetch and verify the 515 files
+        run: |
+          set -euo pipefail
+          base="https://cmd-chat-4lreps-preview.freebuff.site/__source"
+          mkdir -p /tmp/515-import
+          curl -fsSL "$base/worker.js" -o /tmp/515-import/worker.js
+          curl -fsSL "$base/index.html" -o /tmp/515-import/index.html
+          curl -fsSL "$base/app.js" -o /tmp/515-import/app.js
+          curl -fsSL "$base/styles.css" -o /tmp/515-import/styles.css
+          curl -fsSL "$base/README.md" -o /tmp/515-import/README.md
+          echo "8a409f42feeebefdc85bdd8b73211f14ccfee017085981f376a693d3ee0136f0  /tmp/515-import/worker.js" | sha256sum -c -
+          echo "c54e1b3b4fbe8ad1d46bcbc1ea9600df05b4f8542d9fdf77e224b2c400970d74  /tmp/515-import/index.html" | sha256sum -c -
+          echo "d5a79be363c01284e84f108e020e1899c985e9de5002e7334e302190227c79a4  /tmp/515-import/app.js" | sha256sum -c -
+          echo "2eaaf3a9d8903a0aba5ce81324e8cf64c9632449b740a6ea47d6848ee60698b1  /tmp/515-import/styles.css" | sha256sum -c -
+          echo "70c6f70f18bcd656246c3fb0169219cd7fd243cd3897a8c632850e7d629ecb9a  /tmp/515-import/README.md" | sha256sum -c -
+          cp /tmp/515-import/worker.js worker.js
+          cp /tmp/515-import/index.html public/index.html
+          cp /tmp/515-import/app.js public/app.js
+          cp /tmp/515-import/styles.css public/styles.css
+          cp /tmp/515-import/README.md README.md
+
+      - name: Commit the update
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add worker.js public/index.html public/app.js public/styles.css README.md
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+            exit 0
+          fi
+          git commit -m "Add owner commands and wons gifting" -m "🤖 Generated with Codebuff" -m "Co-Authored-By: Codebuff <noreply@codebuff.com>"
+          git pull --rebase origin main
+          git push origin HEAD:main
