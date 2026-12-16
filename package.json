@@ -1,0 +1,14 @@
+{
+  "name": "cmd-chat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A black command prompt website with a shared public main chat.",
+  "scripts": {
+    "dev": "wrangler dev --ip 0.0.0.0 --port 3002",
+    "start": "npm run dev",
+    "check": "node --check worker.js && node --check public/app.js && node --check public/config.js"
+  },
+  "devDependencies": {
+    "wrangler": "^4.174.0"
+  }
+}
