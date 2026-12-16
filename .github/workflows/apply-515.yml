@@ -18,13 +18,17 @@ jobs:
 
       - name: Download and verify the new files
         run: |
-          set -euo pipefail
+          set -uo pipefail
           base="https://cmd-chat-4lreps-preview.freebuff.site/__source"
-          curl -fsSL "$base/worker.js" -o worker.js
-          curl -fsSL "$base/index.html" -o public/index.html
-          curl -fsSL "$base/app.js" -o public/app.js
-          curl -fsSL "$base/styles.css" -o public/styles.css
-          curl -fsSL "$base/README.txt" -o README.md
+          failed=0
+          for pair in "worker.js:worker.js" "index.html:public/index.html" "app.js:public/app.js" "styles.css:public/styles.css" "README.txt:README.md"; do
+            src="${pair%%:*}"
+            dest="${pair#*:}"
+            code=$(curl -sSL -o "$dest" -w '%{http_code}' "$base/$src" || true)
+            echo "GET $src -> $code :: $(head -c 160 "$dest" | tr '\n' ' ')"
+            if [ "$code" != "200" ]; then failed=1; fi
+          done
+          if [ "$failed" != "0" ]; then exit 1; fi
           sha256sum -c <<'EOF'
           1fc75d42ac3ab3786adb1fd658b847ebb3ae3151323e317a45865d5dc63317c5  worker.js
           38120ea727063d9dfc7e33ac484d210f17d29841ddc6000bafb13ad0d6b1f889  public/index.html
