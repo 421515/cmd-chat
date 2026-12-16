@@ -23,7 +23,10 @@
   const MIN_PASSWORD = 6;
   const MAX_PASSWORD = 72;
   const MAX_MESSAGE = 400;
-  const PACK_COST = 515;
+  const PACKS = {
+    "515": { name: "515 pack", cost: 515 },
+    "777": { name: "777 pack", cost: 777 },
+  };
   const POLL_MS = 1200;
   const RETRY_MS = 2500;
   const REQUEST_TIMEOUT_MS = 9000;
@@ -117,10 +120,22 @@
     commandReplyText: byId("command-reply-text"),
     commandReplyClose: byId("command-reply-close"),
     messageTemplate: byId("message-template"),
-    gambleBalance: byId("gamble-balance"),
-    openPackButton: byId("open-pack-button"),
-    packResult: byId("pack-result"),
-    gambleError: byId("gamble-error"),
+    gambleBalances: {
+      "515": byId("gamble-balance"),
+      "777": byId("gamble-777-balance"),
+    },
+    openPackButtons: {
+      "515": byId("open-pack-button"),
+      "777": byId("open-pack-777-button"),
+    },
+    packResults: {
+      "515": byId("pack-result"),
+      "777": byId("pack-777-result"),
+    },
+    gambleErrors: {
+      "515": byId("gamble-error"),
+      "777": byId("gamble-777-error"),
+    },
     packHistory: byId("pack-history"),
     flipBalance: byId("flip-balance"),
     flipForm: byId("flip-form"),
@@ -768,22 +783,27 @@
   /* ---------- Site, wons and tabs ---------- */
 
   function renderGambleButton() {
-    if (state.openingPack) {
-      els.openPackButton.disabled = true;
-      els.openPackButton.textContent = "Opening...";
-      return;
-    }
-    if (state.flipping) {
-      els.openPackButton.disabled = true;
-      els.openPackButton.textContent = "Flipping coin...";
-      return;
-    }
-    if (!state.user || state.user.balance < PACK_COST) {
-      els.openPackButton.disabled = true;
-      els.openPackButton.textContent = "Not enough wons (need ₩515)";
-    } else {
-      els.openPackButton.disabled = false;
-      els.openPackButton.textContent = "Open pack (-₩515)";
+    for (const key of Object.keys(PACKS)) {
+      const pack = PACKS[key];
+      const button = els.openPackButtons[key];
+      if (state.openingPack) {
+        button.disabled = true;
+        button.textContent =
+          state.openingPack === key ? "Opening..." : `Open ${key} pack (-${formatWon(pack.cost)})`;
+        continue;
+      }
+      if (state.flipping) {
+        button.disabled = true;
+        button.textContent = "Flipping coin...";
+        continue;
+      }
+      if (!state.user || state.user.balance < pack.cost) {
+        button.disabled = true;
+        button.textContent = `Not enough wons (need ${formatWon(pack.cost)})`;
+      } else {
+        button.disabled = false;
+        button.textContent = `Open ${key} pack (-${formatWon(pack.cost)})`;
+      }
     }
   }
 
@@ -800,7 +820,8 @@
     }
     els.ownerTag.hidden = !isOwner;
     els.ownerHint.hidden = !isOwner;
-    els.gambleBalance.textContent = formatWon(balance);
+    els.gambleBalances["515"].textContent = formatWon(balance);
+    els.gambleBalances["777"].textContent = formatWon(balance);
     els.flipBalance.textContent = formatWon(balance);
     renderGambleButton();
     renderFlipButton();
@@ -916,19 +937,31 @@
 
   /* ---------- Gamble ---------- */
 
-  function hideGambleError() {
-    setFormMessage(els.gambleError, "");
+  function hideGambleError(packKey) {
+    setFormMessage(els.gambleErrors[packKey], "");
   }
 
-  function showGambleError(message) {
-    setFormMessage(els.gambleError, message);
+  function showGambleError(packKey, message) {
+    setFormMessage(els.gambleErrors[packKey], message);
   }
 
   function hideGambleMessages() {
-    hideGambleError();
-    els.packResult.hidden = true;
-    els.packResult.textContent = "";
-    els.packResult.removeAttribute("data-outcome");
+    for (const key of Object.keys(PACKS)) {
+      hideGambleError(key);
+      const result = els.packResults[key];
+      result.hidden = true;
+      result.textContent = "";
+      result.removeAttribute("data-outcome");
+    }
+  }
+
+  function packNameFromCost(cost) {
+    for (const key of Object.keys(PACKS)) {
+      if (PACKS[key].cost === cost) {
+        return PACKS[key].name;
+      }
+    }
+    return "pack";
   }
 
   function renderPackHistory() {
@@ -943,7 +976,7 @@
     for (const open of state.recentOpens) {
       const item = document.createElement("li");
       const name = document.createElement("span");
-      name.textContent = "515 pack";
+      name.textContent = packNameFromCost(open.cost);
       const payout = document.createElement("span");
       payout.className = `history-payout${open.payout === 0 ? " is-zero" : ""}`;
       payout.textContent = `+${formatWon(open.payout)}`;
@@ -955,12 +988,13 @@
     }
   }
 
-  function showPackResult(payout, balance) {
-    const difference = payout - PACK_COST;
+  function showPackResult(packKey, payout, balance) {
+    const pack = PACKS[packKey];
+    const difference = payout - pack.cost;
     let outcome = "loss";
-    if (payout > PACK_COST) {
+    if (payout > pack.cost) {
       outcome = "win";
-    } else if (payout === PACK_COST) {
+    } else if (payout === pack.cost) {
       outcome = "even";
     }
 
@@ -977,13 +1011,16 @@
     title.textContent = headline;
     const copy = document.createElement("span");
     copy.textContent = `${detail} Your balance is ${formatWon(balance)}.`;
-    els.packResult.replaceChildren(title, copy);
-    els.packResult.dataset.outcome = outcome;
-    els.packResult.hidden = false;
+    const result = els.packResults[packKey];
+    result.replaceChildren(title, copy);
+    result.dataset.outcome = outcome;
+    result.hidden = false;
   }
 
-  async function handleOpenPack() {
+  async function handleOpenPack(packKey) {
+    const pack = PACKS[packKey];
     if (
+      !pack ||
       state.screen !== "site" ||
       state.openingPack ||
       state.flipping ||
@@ -991,13 +1028,16 @@
     ) {
       return;
     }
-    if (state.user.balance < PACK_COST) {
-      showGambleError("Not enough wons. A pack costs ₩515.");
+    if (state.user.balance < pack.cost) {
+      showGambleError(
+        packKey,
+        `Not enough wons. A ${pack.name} costs ${formatWon(pack.cost)}.`
+      );
       return;
     }
 
     state.walletEpoch += 1;
-    state.openingPack = true;
+    state.openingPack = packKey;
     hideGambleMessages();
     hideFlipMessages();
     resetFlipCoin();
@@ -1005,7 +1045,11 @@
     renderFlipButton();
 
     try {
-      const data = await api("/api/gamble/open", { method: "POST" });
+      const data = await api("/api/gamble/open", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pack: packKey }),
+      });
       if (
         !data ||
         !Number.isInteger(data.balance) ||
@@ -1025,13 +1069,14 @@
 
       updateAccountUi();
       renderPackHistory();
-      showPackResult(data.payout, data.balance);
+      showPackResult(packKey, data.payout, data.balance);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         expireSession("Your session ended. Enter the site password again.");
         return;
       }
       showGambleError(
+        packKey,
         error instanceof ApiError
           ? error.message
           : "Something went wrong. Try again."
@@ -2007,7 +2052,11 @@
       });
     }
 
-    els.openPackButton.addEventListener("click", handleOpenPack);
+    for (const key of Object.keys(PACKS)) {
+      els.openPackButtons[key].addEventListener("click", () =>
+        handleOpenPack(key)
+      );
+    }
     els.flipForm.addEventListener("submit", handleFlipSubmit);
     els.flipAmount.addEventListener("input", () => {
       setFormMessage(els.flipError, "");

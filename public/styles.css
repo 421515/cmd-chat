@@ -1224,6 +1224,11 @@ p {
   margin-top: 14px;
 }
 
+.pack-stack {
+  display: grid;
+  gap: 18px;
+}
+
 .pack-box {
   display: flex;
   align-items: center;
@@ -1329,6 +1334,10 @@ p {
 
 .odds-box h2 {
   margin-top: 0;
+}
+
+.odds-box .odds-table + h2 {
+  margin-top: 16px;
 }
 
 .odds-table {
@@ -1990,6 +1999,10 @@ p {
 
   .gamble-layout {
     grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .pack-stack {
     gap: 12px;
   }
 

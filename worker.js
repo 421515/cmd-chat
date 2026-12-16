@@ -22,16 +22,35 @@
 
 const SITE_PASSWORD_FALLBACK = "515";
 const STARTING_BALANCE = 10000;
-const PACK_COST = 515;
-const PACK_TIERS = [
-  { payout: 0, chance: 4000 },
-  { payout: 100, chance: 2500 },
-  { payout: 250, chance: 2000 },
-  { payout: 515, chance: 1000 },
-  { payout: 1030, chance: 300 },
-  { payout: 5150, chance: 180 },
-  { payout: 51500, chance: 20 },
-];
+const PACKS = {
+  "515": {
+    name: "515 pack",
+    cost: 515,
+    tiers: [
+      { payout: 0, chance: 4000 },
+      { payout: 100, chance: 2500 },
+      { payout: 250, chance: 2000 },
+      { payout: 515, chance: 1000 },
+      { payout: 1030, chance: 300 },
+      { payout: 5150, chance: 180 },
+      { payout: 51500, chance: 20 },
+    ],
+  },
+  "777": {
+    name: "777 pack",
+    cost: 777,
+    tiers: [
+      { payout: 0, chance: 4013 },
+      { payout: 150, chance: 2500 },
+      { payout: 375, chance: 2000 },
+      { payout: 777, chance: 1000 },
+      { payout: 1550, chance: 300 },
+      { payout: 7770, chance: 180 },
+      { payout: 7000000000, chance: 7 },
+    ],
+  },
+};
+const DEFAULT_PACK = "515";
 const FLIP_START_AMOUNT = 10000;
 const FLIP_BASE_CHANCE = 50;
 const FLIP_DROP_PER_STEP = 5;
@@ -344,6 +363,26 @@ async function readJson(request) {
     return { error: fail(413, "That request is too large.") };
   }
 
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch (error) {
+    return { error: fail(400, "Send a JSON body.") };
+  }
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return { error: fail(400, "Send a JSON object.") };
+  }
+  return { payload };
+}
+
+async function readOptionalJson(request) {
+  const raw = await request.text();
+  if (!raw.trim()) {
+    return { payload: {} };
+  }
+  if (raw.length > MAX_REQUEST_BYTES) {
+    return { error: fail(413, "That request is too large.") };
+  }
   let payload;
   try {
     payload = JSON.parse(raw);
@@ -723,10 +762,10 @@ function secureRoll() {
   return value % range;
 }
 
-function pickPayout() {
+function pickPayout(pack) {
   const roll = secureRoll();
   let total = 0;
-  for (const tier of PACK_TIERS) {
+  for (const tier of pack.tiers) {
     total += tier.chance;
     if (roll < total) {
       return tier.payout;
@@ -902,17 +941,34 @@ async function handleGambleOpen(request, env) {
     return fail(401, "Log in to continue.");
   }
 
-  const payout = pickPayout();
+  const { payload, error: bodyError } = await readOptionalJson(request);
+  if (bodyError) {
+    return bodyError;
+  }
+
+  const packKey =
+    typeof payload.pack === "string" && payload.pack.trim()
+      ? payload.pack.trim()
+      : DEFAULT_PACK;
+  const pack = PACKS[packKey];
+  if (!pack) {
+    return fail(400, "Pick the 515 pack or the 777 pack.");
+  }
+
+  const payout = pickPayout(pack);
   const now = Date.now();
 
   const debit = await env.DB.prepare(
     "UPDATE users SET balance = balance - ? + ? WHERE id = ? AND balance >= ? RETURNING balance"
   )
-    .bind(PACK_COST, payout, user.id, PACK_COST)
+    .bind(pack.cost, payout, user.id, pack.cost)
     .all();
   const row = debit && Array.isArray(debit.results) ? debit.results[0] : null;
   if (!row) {
-    return fail(400, "Not enough wons. A pack costs ₩515.");
+    return fail(
+      400,
+      `Not enough wons. A ${pack.name} costs ${formatWonText(pack.cost)}.`
+    );
   }
   const balance = Number(row.balance);
 
@@ -921,7 +977,7 @@ async function handleGambleOpen(request, env) {
     const inserted = await env.DB.prepare(
       "INSERT INTO pack_opens (user_id, cost, payout, created_at) VALUES (?, ?, ?, ?)"
     )
-      .bind(user.id, PACK_COST, payout, now)
+      .bind(user.id, pack.cost, payout, now)
       .run();
     openId = Number(inserted && inserted.meta && inserted.meta.last_row_id) || 0;
   } catch (insertError) {
@@ -929,10 +985,11 @@ async function handleGambleOpen(request, env) {
   }
 
   return json({
+    pack: packKey,
     payout,
-    cost: PACK_COST,
+    cost: pack.cost,
     balance,
-    open: { id: openId, cost: PACK_COST, payout, createdAt: now },
+    open: { id: openId, cost: pack.cost, payout, createdAt: now },
   });
 }
 
