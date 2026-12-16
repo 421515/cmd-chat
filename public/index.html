@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="515 is a small old-web site with a public chat, wons, and packs to open.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>515</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app" id="app" data-view="boot">
+    <section id="view-boot" class="center-view boot-view" aria-label="Loading">
+      <div class="boot-inner">
+        <div class="boot-logo">515</div>
+        <p class="boot-text">loading...</p>
+      </div>
+    </section>
+
+    <section id="view-gate" class="center-view gate-view" aria-label="Enter site password" hidden>
+      <form id="gate-form" class="gate-form" novalidate>
+        <div class="gate-brand">515</div>
+        <label class="gate-label" for="gate-input">enter password</label>
+        <input id="gate-input" class="gate-input" name="password" type="password" maxlength="100" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="gate-error">
+        <div class="gate-row">
+          <button id="gate-submit" class="gate-submit" type="submit">enter</button>
+        </div>
+        <p id="gate-error" class="form-error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section id="view-auth" class="center-view auth-view" aria-label="Log in or create an account" hidden>
+      <div class="auth-box">
+        <div class="auth-logo">515</div>
+        <p class="auth-lead">The password was right. Log in or make a new account.</p>
+        <div class="auth-tabs">
+          <button id="auth-tab-login" class="auth-tab is-active" type="button" aria-pressed="true" aria-controls="auth-form">Log in</button>
+          <button id="auth-tab-register" class="auth-tab" type="button" aria-pressed="false" aria-controls="auth-form">Create account</button>
+        </div>
+        <form id="auth-form" class="auth-form" novalidate>
+          <div class="field">
+            <label for="auth-username">Username</label>
+            <input id="auth-username" name="username" type="text" maxlength="20" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="auth-help auth-error">
+          </div>
+          <div class="field">
+            <label for="auth-password">Password</label>
+            <input id="auth-password" name="password" type="password" maxlength="72" autocomplete="current-password" aria-describedby="auth-help auth-error">
+          </div>
+          <div id="auth-confirm-field" class="field" hidden>
+            <label for="auth-confirm">Confirm password</label>
+            <input id="auth-confirm" name="confirm" type="password" maxlength="72" autocomplete="new-password">
+          </div>
+          <p id="auth-help" class="auth-help">Use the username and password for your 515 account.</p>
+          <p id="auth-error" class="form-error" role="alert" hidden></p>
+          <div class="auth-actions">
+            <button id="auth-submit" class="retro-button red-button" type="submit">Log in</button>
+            <button id="auth-back" class="link-button" type="button">use another password</button>
+          </div>
+        </form>
+        <p class="auth-note">New accounts start with <strong>₩10,000</strong>.</p>
+      </div>
+    </section>
+
+    <div id="view-site" class="site-view" hidden>
+      <header class="site-header">
+        <div class="header-left" aria-hidden="true">est. 2026</div>
+        <div class="site-brand">
+          <div class="site-logo">515</div>
+          <p class="site-tagline">chat &amp; packs</p>
+        </div>
+        <div class="account-box">
+          <div class="wallet-label">your wons</div>
+          <div id="wallet-amount" class="wallet-amount">₩0</div>
+          <div class="account-line"><button id="current-username" class="username-button" type="button" title="Open your profile"></button><span id="owner-tag" class="owner-tag" hidden>owner</span> · <button id="logout-button" class="link-button" type="button">log out</button></div>
+        </div>
+      </header>
+
+      <div class="top-ticker" aria-hidden="true">*** NEW GAME: FLIP, TEST OUT YOUR LUCK! ***</div>
+
+      <div class="site-body">
+        <aside class="sidebar">
+          <div class="side-box">
+            <div class="side-head">MENU</div>
+            <nav class="side-nav" aria-label="Site tabs">
+              <button class="side-tab is-active" type="button" data-tab="chat" aria-current="page">Chat <span id="chat-unread" class="tab-count" hidden></span></button>
+              <button class="side-tab" type="button" data-tab="about">About</button>
+              <button class="side-tab" type="button" data-tab="gamble">Gamble <span class="new-flag">NEW!</span></button>
+              <button class="side-tab" type="button" data-tab="leaderboards">Leaderboards</button>
+            </nav>
+          </div>
+          <div class="side-box side-tip">
+            <div class="side-head">TIP</div>
+            <p>Type <b>/flex</b> to show your wons. Type <b>/gift username amount</b> to share. Type <b>/help</b> for all commands. Click your name at the top right to see your profile.</p>
+          </div>
+          <div class="side-box side-tip">
+            <div class="side-head">PACKS</div>
+            <p>A 515 pack costs <b>₩515</b> and can win up to <b>₩51,500</b>. A 777 pack costs <b>₩777</b> and can win up to <b>₩7,000,000,000</b>.</p>
+          </div>
+          <div class="side-badge" aria-hidden="true">515<br><span>old web dept.</span></div>
+        </aside>
+
+        <main class="content">
+          <section id="tab-chat" class="tab-panel is-chat" data-panel="chat" aria-label="Chat">
+            <div class="chat-inner">
+              <div class="panel-head">
+                <div>
+                  <h1 class="page-heading">MAIN CHAT</h1>
+                  <p class="page-sub">One public room. Everyone sees every message.</p>
+                </div>
+                <div class="chat-status">
+                  <span id="live-pill" class="live-pill" role="status" aria-live="polite"><span class="live-dot" aria-hidden="true"></span><span id="live-label">CONNECTING</span></span>
+                  <span id="message-count" class="page-sub">0 messages</span>
+                </div>
+              </div>
+
+              <div class="feed-wrap">
+                <div id="message-feed" class="message-feed" role="log" aria-live="polite" aria-relevant="additions" aria-label="Chat messages" tabindex="0"></div>
+                <div id="empty-state" class="empty-state">
+                  <p id="empty-title" class="empty-title">[ connecting to chat... ]</p>
+                  <p id="empty-text" class="empty-text">Getting the latest messages.</p>
+                </div>
+                <button id="new-messages-button" class="new-messages" type="button" hidden>new messages</button>
+              </div>
+
+              <div class="composer-wrap">
+                <div id="command-reply" class="command-reply" role="status" hidden>
+                  <div class="command-reply-head">
+                    <span id="command-reply-title" class="command-reply-title">COMMAND</span>
+                    <button id="command-reply-close" class="command-reply-close" type="button" aria-label="Close command reply">close [x]</button>
+                  </div>
+                  <pre id="command-reply-text" class="command-reply-text"></pre>
+                </div>
+                <form id="message-form" class="composer" autocomplete="off" novalidate>
+                  <label class="sr-only" for="message-input">Message</label>
+                  <textarea id="message-input" class="message-input" name="message" rows="1" maxlength="400" placeholder="say something..." autocomplete="off" autocapitalize="sentences" spellcheck="true" enterkeyhint="send"></textarea>
+                  <span id="char-count" class="char-count" aria-hidden="true">400</span>
+                  <button id="send-button" class="retro-button red-button send-button" type="submit" disabled><span id="send-label">SEND</span></button>
+                </form>
+                <p id="composer-error" class="form-error" role="alert" hidden></p>
+                <p class="composer-hint">Enter sends. Shift + Enter makes a new line. Commands: <b>/flex</b>, <b>/gift username amount</b>, <b>/help</b>.</p>
+                <p id="owner-hint" class="composer-hint owner-hint" hidden><b>Owner commands (private, not shown in chat):</b> /give username amount · /set username amount · /take username amount · /reset username · /users</p>
+              </div>
+            </div>
+          </section>
+
+          <section id="tab-about" class="tab-panel" data-panel="about" aria-label="About 515" hidden>
+            <div class="panel-pad prose">
+              <h1 class="page-heading">515</h1>
+              <p class="page-sub">A small public chat project.</p>
+              <hr>
+              <h2>What is on this site</h2>
+              <ul>
+                <li><b>Chat</b> is the main room. Everyone who logs in sees every message. Messages stay saved on the server.</li>
+                <li><b>Wons</b> are the money at the top right. Every new account starts with <b>₩10,000</b>. Wons are play money.</li>
+                <li><b>Gamble</b> lets you open a 515 pack for <b>₩515</b> or a 777 pack for <b>₩777</b>. Each pack gives a random prize. The 515 pack pays up to ₩51,500 and the 777 pack pays up to ₩7,000,000,000. You can also play <b>Flip</b>: bet wons on heads or tails and win double your bet if the coin lands on your side.</li>
+                <li><b>Leaderboards</b> shows the top 10 players with the most wons. Click a username in chat or in the list to see that player's profile.</li>
+                <li><b>/flex</b> shows your real balance in the chat. Type it as a whole message. The server reads your balance, so nobody can fake it.</li>
+              </ul>
+              <hr>
+              <h2>515 pack prizes</h2>
+              <p>A 515 pack can hold any one of these prizes:</p>
+              <ul class="plain-list">
+                <li>₩51,500 (0.2% chance)</li>
+                <li>₩5,150 (1.8% chance)</li>
+                <li>₩1,030 (3% chance)</li>
+                <li>₩515 (10% chance)</li>
+                <li>₩250 (20% chance)</li>
+                <li>₩100 (25% chance)</li>
+                <li>₩0 (40% chance)</li>
+              </ul>
+              <h2>777 pack prizes</h2>
+              <p>A 777 pack has the same chances, with bigger prizes:</p>
+              <ul class="plain-list">
+                <li>₩7,000,000,000 (0.07% chance)</li>
+                <li>₩7,770 (1.8% chance)</li>
+                <li>₩1,550 (3% chance)</li>
+                <li>₩777 (10% chance)</li>
+                <li>₩375 (20% chance)</li>
+                <li>₩150 (25% chance)</li>
+                <li>₩0 (40.13% chance)</li>
+              </ul>
+              <hr>
+              <h2>Rules</h2>
+              <ul>
+                <li>Do not spam the chat.</li>
+                <li>Do not try to break the site or take other accounts.</li>
+                <li>Pick your own password. Do not use a password from another site.</li>
+              </ul>
+              <p class="fine">This page is a small hobby project. The chat is public, so do not post private things.</p>
+            </div>
+          </section>
+
+          <section id="tab-gamble" class="tab-panel" data-panel="gamble" aria-label="Gamble" hidden>
+            <div class="panel-pad">
+              <h1 class="page-heading">GAMBLE</h1>
+              <p class="page-sub">Open a 515 pack or a 777 pack, or flip a coin and try your luck.</p>
+              <hr>
+              <div class="gamble-layout">
+                <div class="pack-stack">
+                  <div class="pack-box">
+                    <div class="pack-art" aria-hidden="true">
+                      <div class="pack-strip">515</div>
+                      <div class="pack-art-mark">?</div>
+                      <div class="pack-art-bottom">PACK</div>
+                    </div>
+                    <div class="pack-info">
+                      <h2>The 515 Pack</h2>
+                      <p>One pack costs <b>₩515</b>. You have <b id="gamble-balance">₩0</b>.</p>
+                      <button id="open-pack-button" class="retro-button red-button big-button" type="button">Open 515 pack (-₩515)</button>
+                      <div id="pack-result" class="pack-result" role="status" aria-live="polite" hidden></div>
+                      <p id="gamble-error" class="form-error" role="alert" hidden></p>
+                    </div>
+                  </div>
+                  <div class="pack-box">
+                    <div class="pack-art" aria-hidden="true">
+                      <div class="pack-strip">777</div>
+                      <div class="pack-art-mark">?</div>
+                      <div class="pack-art-bottom">PACK</div>
+                    </div>
+                    <div class="pack-info">
+                      <h2>The 777 Pack</h2>
+                      <p>One pack costs <b>₩777</b>. You have <b id="gamble-777-balance">₩0</b>.</p>
+                      <button id="open-pack-777-button" class="retro-button red-button big-button" type="button">Open 777 pack (-₩777)</button>
+                      <div id="pack-777-result" class="pack-result" role="status" aria-live="polite" hidden></div>
+                      <p id="gamble-777-error" class="form-error" role="alert" hidden></p>
+                    </div>
+                  </div>
+                </div>
+                <div class="odds-box">
+                  <h2>515 pack prizes</h2>
+                  <table class="odds-table">
+                    <thead><tr><th scope="col">Prize</th><th scope="col">Chance</th></tr></thead>
+                    <tbody>
+                      <tr><td>₩51,500</td><td>0.2%</td></tr>
+                      <tr><td>₩5,150</td><td>1.8%</td></tr>
+                      <tr><td>₩1,030</td><td>3%</td></tr>
+                      <tr><td>₩515</td><td>10%</td></tr>
+                      <tr><td>₩250</td><td>20%</td></tr>
+                      <tr><td>₩100</td><td>25%</td></tr>
+                      <tr><td>₩0</td><td>40%</td></tr>
+                    </tbody>
+                  </table>
+                  <h2>777 pack prizes</h2>
+                  <table class="odds-table">
+                    <thead><tr><th scope="col">Prize</th><th scope="col">Chance</th></tr></thead>
+                    <tbody>
+                      <tr><td>₩7,000,000,000</td><td>0.07%</td></tr>
+                      <tr><td>₩7,770</td><td>1.8%</td></tr>
+                      <tr><td>₩1,550</td><td>3%</td></tr>
+                      <tr><td>₩777</td><td>10%</td></tr>
+                      <tr><td>₩375</td><td>20%</td></tr>
+                      <tr><td>₩150</td><td>25%</td></tr>
+                      <tr><td>₩0</td><td>40.13%</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <hr>
+              <div class="flip-box" id="flip-game">
+                <div class="flip-art" aria-hidden="true">
+                  <div id="flip-coin" class="flip-coin">
+                    <span id="flip-coin-face" class="flip-coin-face">?</span>
+                  </div>
+                </div>
+                <div class="flip-info">
+                  <h2>Flip</h2>
+                  <p>Type a bet and pick heads or tails. If the coin lands on your side, you win double your bet. You have <b id="flip-balance">₩0</b>.</p>
+                  <form id="flip-form" class="flip-form" novalidate>
+                    <div class="flip-row">
+                      <div class="flip-field">
+                        <label for="flip-amount">Bet amount</label>
+                        <input id="flip-amount" class="flip-amount" name="amount" type="text" inputmode="numeric" maxlength="16" autocomplete="off" placeholder="100">
+                      </div>
+                      <fieldset class="flip-side">
+                        <legend>Pick a side</legend>
+                        <label class="flip-choice"><input type="radio" name="side" value="heads"><span>Heads</span></label>
+                        <label class="flip-choice"><input type="radio" name="side" value="tails"><span>Tails</span></label>
+                      </fieldset>
+                    </div>
+                    <button id="flip-button" class="retro-button red-button big-button" type="submit">Flip coin</button>
+                  </form>
+                  <div id="flip-result" class="pack-result flip-result" role="status" aria-live="polite" hidden></div>
+                  <p id="flip-error" class="form-error" role="alert" hidden></p>
+                </div>
+              </div>
+              <hr>
+              <h2>Your last packs</h2>
+              <ul id="pack-history" class="pack-history"></ul>
+              <p class="fine">Each open is random and uses a new roll. Wons are play money only.</p>
+            </div>
+          </section>
+
+          <section id="tab-leaderboards" class="tab-panel" data-panel="leaderboards" aria-label="Leaderboards" hidden>
+            <div class="panel-pad">
+              <h1 class="page-heading">LEADERBOARDS</h1>
+              <p class="page-sub">The top 10 players with the most wons.</p>
+              <hr>
+              <div class="leaderboard-box">
+                <div class="leaderboard-top">
+                  <h2>Top 10</h2>
+                  <button id="leaderboard-refresh" class="link-button" type="button">refresh</button>
+                </div>
+                <table class="leaderboard-table">
+                  <thead><tr><th scope="col">Rank</th><th scope="col">Player</th><th scope="col">Wons</th></tr></thead>
+                  <tbody id="leaderboard-body"></tbody>
+                </table>
+                <p id="leaderboard-empty" class="leaderboard-empty" hidden>No players yet.</p>
+                <p id="leaderboard-error" class="form-error" role="alert" hidden></p>
+              </div>
+              <p class="fine">Click a username to see that player's profile.</p>
+            </div>
+          </section>
+        </main>
+      </div>
+
+      <footer class="site-footer">
+        <span>515 © 2026</span>
+        <span>public chat · play wons · real wons</span>
+      </footer>
+    </div>
+
+    <div id="profile-modal" class="profile-modal" hidden>
+      <div class="profile-box" role="dialog" aria-modal="true" aria-labelledby="profile-title">
+        <div class="profile-head">
+          <h2 id="profile-title" class="profile-title">PROFILE</h2>
+          <button id="profile-close" class="profile-close" type="button">close [x]</button>
+        </div>
+        <p id="profile-loading" class="profile-loading">Loading profile...</p>
+        <p id="profile-error" class="form-error" role="alert" hidden></p>
+        <div id="profile-body" hidden>
+          <div class="profile-identity">
+            <span class="profile-label">Username</span>
+            <strong id="profile-username" class="profile-username"></strong>
+            <span id="profile-owner-tag" class="owner-tag" hidden>owner</span>
+          </div>
+          <div class="profile-wallet">
+            <span class="profile-label">Wons</span>
+            <strong id="profile-balance" class="profile-balance">₩0</strong>
+          </div>
+          <div class="profile-stats">
+            <div class="profile-stat">
+              <span class="profile-label">Made</span>
+              <strong id="profile-made" class="profile-made">₩0</strong>
+            </div>
+            <div class="profile-stat">
+              <span class="profile-label">Lost</span>
+              <strong id="profile-lost" class="profile-lost">₩0</strong>
+            </div>
+            <div class="profile-stat">
+              <span class="profile-label">Net</span>
+              <strong id="profile-net">₩0</strong>
+            </div>
+            <div class="profile-stat">
+              <span class="profile-label">Wins</span>
+              <strong id="profile-wins">0</strong>
+            </div>
+            <div class="profile-stat">
+              <span class="profile-label">Losses</span>
+              <strong id="profile-losses">0</strong>
+            </div>
+            <div class="profile-stat profile-stat-wide">
+              <span class="profile-label">Win / loss ratio</span>
+              <strong id="profile-ratio">—</strong>
+            </div>
+          </div>
+          <p class="profile-note">Stats count 515 packs, 777 packs and Flip games.</p>
+        </div>
+      </div>
+    </div>
+
+    <noscript><div class="noscript">515 needs JavaScript to run. Turn it on and reload the page.</div></noscript>
+  </div>
+
+  <template id="message-template">
+    <article class="message">
+      <p class="day-row" hidden></p>
+      <div class="flex-box" hidden>
+        <span class="flex-tag">*** FLEX ***</span>
+        <span class="flex-copy"><button class="flex-name" type="button"></button> has <strong class="flex-amount"></strong> wons</span>
+      </div>
+      <div class="cmd-box" hidden>
+        <span class="cmd-tag"></span>
+        <span class="cmd-copy"></span>
+      </div>
+      <div class="message-row">
+        <div class="message-head">
+          <time class="time"></time>
+          <button class="author author-link" type="button"></button>
+          <span class="you-tag" hidden>(you)</span>
+        </div>
+        <p class="message-body"></p>
+      </div>
+    </article>
+  </template>
+</body>
+</html>
