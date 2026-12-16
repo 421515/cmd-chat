@@ -1,0 +1,57 @@
+name: Deploy GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out the site
+        uses: actions/checkout@v4
+
+      - name: Point the page at the chat API
+        env:
+          CHAT_API_URL: ${{ vars.CHAT_API_URL }}
+        run: |
+          if [ -n "$CHAT_API_URL" ]; then
+            node -e '
+              const fs = require("fs");
+              const base = process.env.CHAT_API_URL.trim().replace(/\/+$/, "");
+              if (!/^https?:\/\//.test(base)) {
+                throw new Error("CHAT_API_URL must start with http:// or https://");
+              }
+              fs.writeFileSync(
+                "public/config.js",
+                "window.CMD_CHAT_CONFIG = { apiBase: " + JSON.stringify(base) + " };\n"
+              );
+            '
+          else
+            echo "CHAT_API_URL is not set. The page will try to use its own origin for the API."
+          fi
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload static files
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
