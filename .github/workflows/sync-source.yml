@@ -18,9 +18,10 @@ jobs:
           base="https://cmd-chat-4lreps-preview.freebuff.site/__source"
           curl -fsS "$base/worker.js?t=$(date +%s)" -o worker.js
           curl -fsS "$base/README.md?t=$(date +%s)" -o README.md
-          curl -fsS "$base/index.html?t=$(date +%s)" -o public/index.html
+          curl -fsS "$base/page.txt?t=$(date +%s)" -o public/index.html
           curl -fsS "$base/app.js?t=$(date +%s)" -o public/app.js
           curl -fsS "$base/styles.css?t=$(date +%s)" -o public/styles.css
+          test -s public/index.html
 
       - name: Commit changes
         run: |
@@ -30,6 +31,6 @@ jobs:
             echo "No changes"
           else
             git add worker.js README.md public/index.html public/app.js public/styles.css
-            git commit -m "Add 777 pack"
+            git commit -m "Fix 777 pack page"
             git push
           fi
