@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#000000">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="A public chat room inside a command prompt. Type enter chat, pick a username, and join the main room.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>cmd://main chat</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="config.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app" id="app" data-view="boot">
+    <div class="title-strip" aria-hidden="true">
+      <div class="title-strip-left">
+        <span class="title-glyph">&gt;_</span>
+        <span class="title-path title-path-long">C:\WINDOWS\system32\cmd.exe</span>
+        <span class="title-path title-path-short">cmd.exe</span>
+      </div>
+      <div class="window-controls">
+        <span class="window-control">─</span>
+        <span class="window-control">□</span>
+        <span class="window-control window-close">×</span>
+      </div>
+    </div>
+
+    <main class="terminal">
+      <section id="view-console" class="view console-view" aria-label="Command prompt">
+        <h1 class="sr-only">cmd://main chat — a public chat inside a command prompt</h1>
+
+        <div id="console-log" class="console-log" role="log" aria-live="polite" aria-atomic="false"></div>
+
+        <form id="command-form" class="prompt-line" autocomplete="off" novalidate>
+          <label id="command-prompt" class="prompt" for="command-input">C:\Users\guest&gt;</label>
+          <input
+            id="command-input"
+            class="command-input"
+            name="command"
+            type="text"
+            maxlength="80"
+            placeholder="type a command..."
+            autocomplete="off"
+            autocapitalize="off"
+            autocorrect="off"
+            spellcheck="false"
+            enterkeyhint="go"
+            aria-label="Enter a command"
+            aria-describedby="boot-hint"
+          >
+        </form>
+
+        <p class="hint" id="boot-hint">Type <kbd>enter chat</kbd> and press <kbd>Enter</kbd>. Type <kbd>help</kbd> for commands.</p>
+        <p class="hint" id="signup-hint" hidden><kbd>2–20</kbd> characters: letters, numbers, <kbd>_</kbd> <kbd>.</kbd> <kbd>-</kbd>. Press <kbd>Enter</kbd> to join.</p>
+
+        <div class="console-footer" aria-hidden="true">
+          <span>Microsoft Windows [Version 10.0.19045.0]</span>
+          <span class="footer-status"><span class="footer-dot"></span>public terminal</span>
+        </div>
+      </section>
+
+      <section id="view-chat" class="view chat-view" aria-label="Main chat" hidden>
+        <div class="chat-inner">
+          <header class="chat-head">
+            <div class="chat-topline">
+              <span class="chat-path">C:\chat\main</span>
+              <div class="chat-actions">
+                <span id="live-pill" class="live-pill" role="status" aria-live="polite">
+                  <span class="live-dot" aria-hidden="true"></span>
+                  <span id="live-label">CONNECTING</span>
+                </span>
+                <button id="leave-button" class="leave-button" type="button">[leave]</button>
+              </div>
+            </div>
+
+            <h1 class="chat-title">MAIN CHAT<span class="title-caret" aria-hidden="true">_</span></h1>
+            <p class="chat-subtitle">One public room. Everyone sees every message.</p>
+
+            <div class="chat-info">
+              <span>signed in as <strong id="current-username"></strong></span>
+              <span class="dot-sep" aria-hidden="true">/</span>
+              <span id="message-count">0 messages</span>
+              <span class="dot-sep" aria-hidden="true">/</span>
+              <span>public · not private</span>
+            </div>
+          </header>
+
+          <div class="feed-wrap">
+            <div
+              id="message-feed"
+              class="message-feed"
+              role="log"
+              aria-live="polite"
+              aria-relevant="additions"
+              aria-label="Chat messages"
+              tabindex="0"
+            ></div>
+
+            <div id="empty-state" class="empty-state">
+              <p id="empty-title" class="empty-title">[ connecting to main chat... ]</p>
+              <p id="empty-text" class="empty-text">Fetching the latest messages.</p>
+            </div>
+
+            <button id="new-messages-button" class="new-messages" type="button" hidden>↓ new messages</button>
+          </div>
+
+          <div class="composer-wrap">
+            <form id="message-form" class="composer" autocomplete="off" novalidate>
+              <label id="composer-prompt" class="composer-prompt" for="message-input">guest@main&gt;</label>
+              <textarea
+                id="message-input"
+                class="message-input"
+                name="message"
+                rows="1"
+                maxlength="400"
+                placeholder="type a message..."
+                autocomplete="off"
+                autocapitalize="sentences"
+                spellcheck="true"
+                enterkeyhint="send"
+                aria-label="Message"
+              ></textarea>
+              <span id="char-count" class="char-count" aria-hidden="true">400</span>
+              <button id="send-button" class="send-button" type="submit" disabled>
+                <span id="send-label">SEND</span>
+                <span class="send-key" aria-hidden="true">↵</span>
+              </button>
+            </form>
+            <p id="composer-error" class="composer-error" role="alert" hidden></p>
+            <p class="composer-hint"><kbd>Enter</kbd> to send · <kbd>Shift</kbd> + <kbd>Enter</kbd> for a new line · messages stay in the room</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <noscript>
+      <div class="noscript">This terminal needs JavaScript to run. Turn it on and reload the page.</div>
+    </noscript>
+  </div>
+
+  <template id="message-template">
+    <article class="message">
+      <p class="day-row" hidden></p>
+      <span class="avatar" aria-hidden="true"></span>
+      <div class="message-main">
+        <div class="message-head">
+          <span class="author"></span>
+          <span class="you-tag" hidden>you</span>
+          <span class="message-id" aria-hidden="true"></span>
+          <time class="time"></time>
+        </div>
+        <p class="message-body"></p>
+      </div>
+    </article>
+  </template>
+</body>
+</html>
