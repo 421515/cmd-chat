@@ -13,6 +13,8 @@
  *   GET  /api/me                (Bearer token)
  *   POST /api/gamble/open       (Bearer token)
  *   POST /api/gamble/flip       { amount, side } (Bearer token)
+ *   GET  /api/leaderboard       (Bearer token) Top 10 players by wons.
+ *   GET  /api/profile?username=<name>   (Bearer token) Player balance and game stats.
  *   GET  /api/messages?after=<id>&limit=<n>   (Bearer token is optional; adds viewer balance)
  *   POST /api/messages          { body, client } (Bearer token)
  *                               Text, /flex, /gift, /help, and private owner commands.
@@ -159,6 +161,18 @@ function ensureSchema(db) {
         `),
         db.prepare(
           "CREATE INDEX IF NOT EXISTS idx_pack_opens_user ON pack_opens(user_id, id)"
+        ),
+        db.prepare(`
+          CREATE TABLE IF NOT EXISTS flip_plays (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            cost INTEGER NOT NULL,
+            payout INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+          )
+        `),
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS idx_flip_plays_user ON flip_plays(user_id, id)"
         ),
       ]);
 
@@ -780,14 +794,102 @@ async function handleGambleFlip(request, env) {
     return fail(400, `Not enough wons. You have ${formatWonText(user.balance)}.`);
   }
 
+  try {
+    await env.DB.prepare(
+      "INSERT INTO flip_plays (user_id, cost, payout, created_at) VALUES (?, ?, ?, ?)"
+    )
+      .bind(user.id, amount, payout, Date.now())
+      .run();
+  } catch (insertError) {
+    console.error("515 flip history insert failed", insertError);
+  }
+
   return json({
     win,
     side,
     landed,
     amount,
-    chance,
     payout,
     balance: Number(row.balance),
+  });
+}
+
+async function handleLeaderboard(request, env) {
+  if (request.method !== "GET") {
+    return fail(405, "Method not allowed.", { allow: "GET, OPTIONS" });
+  }
+  const user = await getSessionUser(request, env);
+  if (!user) {
+    return fail(401, "Log in to continue.");
+  }
+
+  const result = await env.DB.prepare(
+    "SELECT username, balance FROM users ORDER BY balance DESC, id ASC LIMIT 10"
+  ).all();
+  const rows = Array.isArray(result.results) ? result.results : [];
+  const leaderboard = rows.map((row, index) => ({
+    rank: index + 1,
+    ...publicUser(String(row.username), Number(row.balance), env),
+  }));
+  return json({ leaderboard });
+}
+
+async function handleProfile(request, url, env) {
+  if (request.method !== "GET") {
+    return fail(405, "Method not allowed.", { allow: "GET, OPTIONS" });
+  }
+  const viewer = await getSessionUser(request, env);
+  if (!viewer) {
+    return fail(401, "Log in to continue.");
+  }
+
+  const rawName = url.searchParams.get("username") || "";
+  const target = await findUserByUsername(env, rawName);
+  if (!target) {
+    const name = String(rawName).normalize("NFC").trim().replace(/^@/, "");
+    return fail(404, `No account named "${name}".`);
+  }
+
+  const stats = await env.DB.prepare(
+    `SELECT
+       COALESCE(SUM(CASE WHEN payout > cost THEN payout - cost ELSE 0 END), 0) AS made,
+       COALESCE(SUM(CASE WHEN payout < cost THEN cost - payout ELSE 0 END), 0) AS lost,
+       COALESCE(SUM(CASE WHEN payout > cost THEN 1 ELSE 0 END), 0) AS wins,
+       COALESCE(SUM(CASE WHEN payout < cost THEN 1 ELSE 0 END), 0) AS losses,
+       COALESCE(SUM(CASE WHEN payout = cost THEN 1 ELSE 0 END), 0) AS evens
+     FROM (
+       SELECT cost, payout FROM pack_opens WHERE user_id = ?
+       UNION ALL
+       SELECT cost, payout FROM flip_plays WHERE user_id = ?
+     )`
+  )
+    .bind(target.id, target.id)
+    .first();
+
+  const made = Math.max(0, Math.round(Number(stats && stats.made) || 0));
+  const lost = Math.max(0, Math.round(Number(stats && stats.lost) || 0));
+  const wins = Math.max(0, Math.round(Number(stats && stats.wins) || 0));
+  const losses = Math.max(0, Math.round(Number(stats && stats.losses) || 0));
+  const evens = Math.max(0, Math.round(Number(stats && stats.evens) || 0));
+  const decided = wins + losses;
+  const winRate = decided > 0 ? Math.round((wins / decided) * 1000) / 10 : null;
+  const lossRate = decided > 0 ? Math.round((100 - winRate) * 10) / 10 : null;
+
+  return json({
+    profile: {
+      username: target.username,
+      balance: target.balance,
+      isOwner: isOwnerUser(target.username, env),
+      made,
+      lost,
+      net: made - lost,
+      wins,
+      losses,
+      evens,
+      totalPlays: wins + losses + evens,
+      winRate,
+      lossRate,
+    },
   });
 }
 
@@ -1318,6 +1420,12 @@ async function handleApi(request, env) {
   }
   if (pathname === "/api/gamble/flip") {
     return handleGambleFlip(request, env);
+  }
+  if (pathname === "/api/leaderboard") {
+    return handleLeaderboard(request, env);
+  }
+  if (pathname === "/api/profile") {
+    return handleProfile(request, url, env);
   }
   if (pathname === "/api/messages") {
     if (request.method === "GET") {

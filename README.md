@@ -9,12 +9,13 @@
 1. Open the site. A black screen asks for the site password. The default password is `515`.
 2. After the right password, log in or create an account. Usernames have 2–20 characters: start with a letter or number, then letters, numbers, `_`, `.` or `-`. Usernames must be unique. You cannot use a name that an existing account has, even with different capital letters. Passwords need 6 or more characters.
 3. New accounts start with **₩10,000**. The balance is always shown at the top right.
-4. The side tabs are **Chat**, **About** and **Gamble**.
+4. The side tabs are **Chat**, **About**, **Gamble** and **Leaderboards**.
 5. In Chat, type `/flex` as a whole message. The server reads your real balance and posts a flex message. Every logged-in user can see it.
 6. Type `/gift username amount` (for example, `/gift arjun 500`) to give wons to another player. Type `/help` to see the command list.
 7. The owner account has more commands: `/give username amount` adds wons (use your own name to add to yourself), `/set username amount` sets an exact balance, `/take username amount` removes wons, `/reset username` sets a player back to ₩10,000, and `/users` lists all accounts and balances. Owner money commands are private: the server does not post them in the chat, and only the owner sees the reply. `/gift` is still public and shows in the chat.
 8. In Gamble, open a **515 Pack** for **₩515**. Each pack pays one random prize: ₩0 (40%), ₩100 (25%), ₩250 (20%), ₩515 (10%), ₩1,030 (3%), ₩5,150 (1.8%) or ₩51,500 (0.2%).
-9. Gamble also has **Flip**. Type a bet and pick heads or tails. If the coin lands on your side, you win double your bet (you get 2× the bet back). The base chance is 50%. Each extra zero from ₩10,000 lowers your picked side by 5%: ₩10,000 is 45%, ₩100,000 is 40%, ₩1,000,000 is 35%, and so on (minimum 5%). Bets under ₩10,000 stay at 50%.
+9. Gamble also has **Flip**. Type a bet and pick heads or tails. If the coin lands on your side, you win double your bet (you get 2× the bet back). The server sets the win chance. The page does not show the exact chance.
+10. **Leaderboards** shows the top 10 players with the most wons. Click a username in chat or on the leaderboard to open a profile popup. The profile shows the player's wons, total made, total lost, net, wins, losses, and win/loss ratio in percentages. Stats count 515 packs and Flip games.
 
 Wons are play money. They have no real value. Chat messages and balances are stored on the server. Passwords are stored as PBKDF2-SHA-256 hashes, and login tokens are stored as SHA-256 hashes.
 
@@ -54,7 +55,9 @@ npm run check
 | `POST` | `/api/logout` | End the current session. Needs `Authorization: Bearer <token>`. |
 | `GET` | `/api/me` | Get the user, balance and last 10 packs. Needs a token. |
 | `POST` | `/api/gamble/open` | Buy and open one 515 Pack. Needs a token. |
-| `POST` | `/api/gamble/flip` | Flip for `{ "amount": 100, "side": "heads" }`. Needs a token. Returns `win`, `landed`, `chance`, `payout` and the new `balance`. |
+| `POST` | `/api/gamble/flip` | Flip for `{ "amount": 100, "side": "heads" }`. Needs a token. Returns `win`, `landed`, `payout` and the new `balance`. |
+| `GET` | `/api/leaderboard` | Get the top 10 accounts by wons. Needs a token. |
+| `GET` | `/api/profile?username=<name>` | Get one player's balance and pack/Flip stats. Needs a token. |
 | `GET` | `/api/messages?after=<id>&limit=<n>` | Get the latest messages or messages newer than an id. With a token, also returns the viewer's current balance. |
 | `POST` | `/api/messages` | Send `{ "body": "...", "client": "<uuid>" }` with a token. Handles text, `/flex`, `/gift`, `/help`, and private owner commands. Owner commands return a private `reply` and do not add a chat message. |
 

@@ -30,7 +30,7 @@
 
   const TOKEN_KEY = "site515.token";
   const CLIENT_KEY = "site515.clientId";
-  const TABS = ["chat", "about", "gamble"];
+  const TABS = ["chat", "about", "gamble", "leaderboards"];
   const EVENT_KINDS = new Set(["gift", "grant", "set", "take", "reset"]);
   const REPLY_TITLES = { help: "COMMANDS", users: "ACCOUNTS", owner: "OWNER" };
 
@@ -96,6 +96,7 @@
       chat: byId("tab-chat"),
       about: byId("tab-about"),
       gamble: byId("tab-gamble"),
+      leaderboards: byId("tab-leaderboards"),
     },
     livePill: byId("live-pill"),
     liveLabel: byId("live-label"),
@@ -124,12 +125,30 @@
     flipBalance: byId("flip-balance"),
     flipForm: byId("flip-form"),
     flipAmount: byId("flip-amount"),
-    flipChance: byId("flip-chance"),
     flipButton: byId("flip-button"),
     flipResult: byId("flip-result"),
     flipError: byId("flip-error"),
     flipCoin: byId("flip-coin"),
     flipCoinFace: byId("flip-coin-face"),
+    leaderboardRefresh: byId("leaderboard-refresh"),
+    leaderboardBody: byId("leaderboard-body"),
+    leaderboardEmpty: byId("leaderboard-empty"),
+    leaderboardError: byId("leaderboard-error"),
+    profileModal: byId("profile-modal"),
+    profileClose: byId("profile-close"),
+    profileTitle: byId("profile-title"),
+    profileLoading: byId("profile-loading"),
+    profileError: byId("profile-error"),
+    profileBody: byId("profile-body"),
+    profileUsername: byId("profile-username"),
+    profileOwnerTag: byId("profile-owner-tag"),
+    profileBalance: byId("profile-balance"),
+    profileMade: byId("profile-made"),
+    profileLost: byId("profile-lost"),
+    profileNet: byId("profile-net"),
+    profileWins: byId("profile-wins"),
+    profileLosses: byId("profile-losses"),
+    profileRatio: byId("profile-ratio"),
   };
 
   function createId() {
@@ -209,6 +228,10 @@
     openingPack: false,
     flipping: false,
     walletEpoch: 0,
+    leaderboard: [],
+    leaderboardLoading: false,
+    profileRequest: 0,
+    profileReturnFocus: null,
   };
 
   function formatWon(value) {
@@ -271,6 +294,79 @@
       .map(normalizeOpen)
       .filter(Boolean)
       .slice(0, 10);
+  }
+
+  function normalizeLeaderboardEntry(value) {
+    if (!isValidUser(value)) {
+      return null;
+    }
+    const rank = Number(value.rank);
+    if (!Number.isInteger(rank) || rank < 1 || rank > 10) {
+      return null;
+    }
+    return {
+      rank,
+      username: value.username,
+      balance: value.balance,
+      isOwner: value.isOwner === true,
+    };
+  }
+
+  function normalizeProfile(value) {
+    if (!value || typeof value !== "object") {
+      return null;
+    }
+    if (
+      typeof value.username !== "string" ||
+      value.username.length < 1 ||
+      value.username.length > MAX_USERNAME
+    ) {
+      return null;
+    }
+    for (const field of ["balance", "made", "lost", "wins", "losses"]) {
+      if (!Number.isInteger(value[field]) || value[field] < 0) {
+        return null;
+      }
+    }
+    const net = Number.isInteger(value.net)
+      ? value.net
+      : value.made - value.lost;
+    const winRate =
+      value.winRate === null || value.winRate === undefined
+        ? null
+        : Number(value.winRate);
+    const lossRate =
+      value.lossRate === null || value.lossRate === undefined
+        ? null
+        : Number(value.lossRate);
+    if (
+      (winRate !== null &&
+        (!Number.isFinite(winRate) || winRate < 0 || winRate > 100)) ||
+      (lossRate !== null &&
+        (!Number.isFinite(lossRate) || lossRate < 0 || lossRate > 100))
+    ) {
+      return null;
+    }
+    return {
+      username: value.username,
+      balance: value.balance,
+      isOwner: value.isOwner === true,
+      made: value.made,
+      lost: value.lost,
+      net,
+      wins: value.wins,
+      losses: value.losses,
+      winRate,
+      lossRate,
+    };
+  }
+
+  function formatPercent(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) {
+      return "0%";
+    }
+    return `${Number.isInteger(number) ? number : number.toFixed(1)}%`;
   }
 
   function normalizeMessage(value) {
@@ -695,7 +791,13 @@
     const balance = state.user ? state.user.balance : 0;
     const isOwner = Boolean(state.user && state.user.isOwner);
     els.walletAmount.textContent = formatWon(balance);
-    els.currentUsername.textContent = state.user ? state.user.username : "";
+    const username = state.user ? state.user.username : "";
+    els.currentUsername.textContent = username;
+    if (username) {
+      els.currentUsername.dataset.profileUser = username;
+    } else {
+      delete els.currentUsername.dataset.profileUser;
+    }
     els.ownerTag.hidden = !isOwner;
     els.ownerHint.hidden = !isOwner;
     els.gambleBalance.textContent = formatWon(balance);
@@ -762,6 +864,9 @@
         }
       });
     }
+    if (tab === "leaderboards" && state.screen === "site") {
+      loadLeaderboard();
+    }
   }
 
   function resetChatState() {
@@ -796,11 +901,17 @@
     hideFlipMessages();
     resetFlipCoin();
     els.flipForm.reset();
-    updateFlipChance();
     state.openingPack = false;
     state.flipping = false;
     renderGambleButton();
     renderFlipButton();
+    state.leaderboard = [];
+    state.leaderboardLoading = false;
+    els.leaderboardBody.replaceChildren();
+    els.leaderboardEmpty.hidden = true;
+    setFormMessage(els.leaderboardError, "");
+    els.leaderboardRefresh.disabled = false;
+    closeProfile({ restoreFocus: false });
   }
 
   /* ---------- Gamble ---------- */
@@ -936,14 +1047,6 @@
     return new Promise((resolve) => window.setTimeout(resolve, ms));
   }
 
-  function flipChanceFor(amount) {
-    if (!Number.isFinite(amount) || amount < 10000) {
-      return 50;
-    }
-    const digits = String(Math.floor(amount)).length;
-    return Math.max(5, 50 - 5 * Math.max(0, digits - 4));
-  }
-
   function parseBetAmount(raw) {
     const compact = String(raw || "").replace(/,/g, "").trim();
     if (!/^\d{1,12}$/.test(compact)) {
@@ -974,11 +1077,6 @@
     els.flipButton.textContent = state.flipping ? "Flipping..." : "Flip coin";
   }
 
-  function updateFlipChance() {
-    const amount = parseBetAmount(els.flipAmount.value);
-    els.flipChance.textContent = `Win chance: ${flipChanceFor(amount)}%`;
-  }
-
   function showFlipResult(data) {
     const landed = data.landed === "heads" ? "Heads" : "Tails";
     const picked = data.side === "heads" ? "heads" : "tails";
@@ -990,7 +1088,7 @@
       copy.textContent = `You won ${formatWon(data.payout)} (double your ${amount} bet, ${formatWon(data.amount)} profit). Your balance is ${formatWon(data.balance)}.`;
     } else {
       title.textContent = `It landed on ${landed}. You lose.`;
-      copy.textContent = `You picked ${picked} with a ${data.chance}% chance. You lost ${amount}. Your balance is ${formatWon(data.balance)}.`;
+      copy.textContent = `You picked ${picked}. You lost ${amount}. Your balance is ${formatWon(data.balance)}.`;
     }
     els.flipResult.replaceChildren(title, copy);
     els.flipResult.dataset.outcome = data.win ? "win" : "loss";
@@ -1059,7 +1157,6 @@
         (data.landed !== "heads" && data.landed !== "tails") ||
         !Number.isInteger(data.amount) ||
         data.amount < 1 ||
-        !Number.isInteger(data.chance) ||
         !Number.isInteger(data.payout) ||
         data.payout < 0 ||
         !Number.isInteger(data.balance) ||
@@ -1089,6 +1186,220 @@
       renderFlipButton();
       renderGambleButton();
     }
+  }
+
+  /* ---------- Leaderboards and profiles ---------- */
+
+  function renderLeaderboardLoading() {
+    els.leaderboardBody.replaceChildren();
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 3;
+    cell.className = "leaderboard-loading";
+    cell.textContent = "Loading...";
+    row.append(cell);
+    els.leaderboardBody.append(row);
+    els.leaderboardEmpty.hidden = true;
+    setFormMessage(els.leaderboardError, "");
+  }
+
+  function renderLeaderboard() {
+    els.leaderboardBody.replaceChildren();
+    els.leaderboardEmpty.hidden = state.leaderboard.length > 0;
+    setFormMessage(els.leaderboardError, "");
+    const myName = state.user ? state.user.username.toLowerCase() : "";
+    for (const entry of state.leaderboard) {
+      const row = document.createElement("tr");
+      if (entry.username.toLowerCase() === myName) {
+        row.className = "is-you";
+      }
+      const rankCell = document.createElement("td");
+      rankCell.className = "leaderboard-rank";
+      rankCell.textContent = `#${entry.rank}`;
+      const nameCell = document.createElement("td");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "username-button leaderboard-name";
+      button.dataset.profileUser = entry.username;
+      button.title = `View ${entry.username}'s profile`;
+      button.textContent = entry.username;
+      nameCell.append(button);
+      if (entry.isOwner) {
+        const tag = document.createElement("span");
+        tag.className = "owner-tag leaderboard-owner";
+        tag.textContent = "owner";
+        nameCell.append(" ", tag);
+      }
+      const wonCell = document.createElement("td");
+      wonCell.className = "leaderboard-wons";
+      wonCell.textContent = formatWon(entry.balance);
+      row.append(rankCell, nameCell, wonCell);
+      els.leaderboardBody.append(row);
+    }
+  }
+
+  async function loadLeaderboard() {
+    if (state.screen !== "site" || state.leaderboardLoading) {
+      return;
+    }
+    const generation = state.generation;
+    state.leaderboardLoading = true;
+    els.leaderboardRefresh.disabled = true;
+    renderLeaderboardLoading();
+    try {
+      const data = await api("/api/leaderboard");
+      if (generation !== state.generation) {
+        return;
+      }
+      if (!Array.isArray(data.leaderboard)) {
+        throw new ApiError("The server sent an invalid reply.", 502);
+      }
+      state.leaderboard = data.leaderboard
+        .map(normalizeLeaderboardEntry)
+        .filter(Boolean)
+        .slice(0, 10);
+      renderLeaderboard();
+    } catch (error) {
+      if (generation !== state.generation) {
+        return;
+      }
+      if (error instanceof ApiError && error.status === 401) {
+        expireSession("Your session ended. Enter the site password again.");
+        return;
+      }
+      els.leaderboardBody.replaceChildren();
+      els.leaderboardEmpty.hidden = true;
+      setFormMessage(
+        els.leaderboardError,
+        error instanceof ApiError
+          ? error.message
+          : "Could not load leaderboards. Try again."
+      );
+    } finally {
+      if (generation === state.generation) {
+        state.leaderboardLoading = false;
+        els.leaderboardRefresh.disabled = false;
+      }
+    }
+  }
+
+  function clearProfileFields() {
+    els.profileUsername.textContent = "";
+    els.profileOwnerTag.hidden = true;
+    els.profileBalance.textContent = formatWon(0);
+    els.profileMade.textContent = formatWon(0);
+    els.profileLost.textContent = formatWon(0);
+    els.profileNet.textContent = formatWon(0);
+    els.profileNet.removeAttribute("data-outcome");
+    els.profileWins.textContent = "0";
+    els.profileLosses.textContent = "0";
+    els.profileRatio.textContent = "—";
+  }
+
+  function closeProfile(options = {}) {
+    state.profileRequest += 1;
+    els.profileModal.hidden = true;
+    els.profileLoading.hidden = true;
+    els.profileBody.hidden = true;
+    setFormMessage(els.profileError, "");
+    clearProfileFields();
+    if (
+      options.restoreFocus !== false &&
+      state.profileReturnFocus &&
+      document.contains(state.profileReturnFocus)
+    ) {
+      state.profileReturnFocus.focus({ preventScroll: true });
+    }
+    state.profileReturnFocus = null;
+  }
+
+  function renderProfile(profile) {
+    const isYou = Boolean(
+      state.user &&
+        profile.username.toLowerCase() === state.user.username.toLowerCase()
+    );
+    els.profileTitle.textContent = isYou ? "YOUR PROFILE" : "PROFILE";
+    els.profileUsername.textContent = profile.username;
+    els.profileOwnerTag.hidden = !profile.isOwner;
+    els.profileBalance.textContent = formatWon(profile.balance);
+    els.profileMade.textContent =
+      profile.made > 0 ? `+${formatWon(profile.made)}` : formatWon(0);
+    els.profileLost.textContent =
+      profile.lost > 0 ? `-${formatWon(profile.lost)}` : formatWon(0);
+    if (profile.net > 0) {
+      els.profileNet.textContent = `+${formatWon(profile.net)}`;
+      els.profileNet.dataset.outcome = "win";
+    } else if (profile.net < 0) {
+      els.profileNet.textContent = `-${formatWon(-profile.net)}`;
+      els.profileNet.dataset.outcome = "loss";
+    } else {
+      els.profileNet.textContent = formatWon(0);
+      els.profileNet.removeAttribute("data-outcome");
+    }
+    els.profileWins.textContent = String(profile.wins);
+    els.profileLosses.textContent = String(profile.losses);
+    const hasRatio = profile.winRate !== null && profile.lossRate !== null;
+    els.profileRatio.textContent = hasRatio
+      ? `${formatPercent(profile.winRate)} / ${formatPercent(profile.lossRate)}`
+      : "—";
+    els.profileLoading.hidden = true;
+    els.profileBody.hidden = false;
+    setFormMessage(els.profileError, "");
+  }
+
+  function openProfile(username) {
+    const name = typeof username === "string" ? username.trim() : "";
+    if (!name || state.screen !== "site") {
+      return;
+    }
+    const trigger =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    state.profileRequest += 1;
+    const requestId = state.profileRequest;
+    state.profileReturnFocus = trigger;
+    clearProfileFields();
+    setFormMessage(els.profileError, "");
+    els.profileTitle.textContent = "PROFILE";
+    els.profileLoading.hidden = false;
+    els.profileBody.hidden = true;
+    els.profileModal.hidden = false;
+    window.requestAnimationFrame(() => {
+      if (!els.profileModal.hidden) {
+        els.profileClose.focus({ preventScroll: true });
+      }
+    });
+
+    api(`/api/profile?username=${encodeURIComponent(name)}`)
+      .then((data) => {
+        if (requestId !== state.profileRequest) {
+          return;
+        }
+        const profile = normalizeProfile(data && data.profile);
+        if (!profile) {
+          throw new ApiError("The server sent an invalid reply.", 502);
+        }
+        renderProfile(profile);
+      })
+      .catch((error) => {
+        if (requestId !== state.profileRequest) {
+          return;
+        }
+        if (error instanceof ApiError && error.status === 401) {
+          closeProfile({ restoreFocus: false });
+          expireSession("Your session ended. Enter the site password again.");
+          return;
+        }
+        els.profileLoading.hidden = true;
+        els.profileBody.hidden = true;
+        setFormMessage(
+          els.profileError,
+          error instanceof ApiError
+            ? error.message
+            : "Could not load this profile. Try again."
+        );
+      });
   }
 
   /* ---------- Chat status and polling ---------- */
@@ -1345,6 +1656,16 @@
     return `${name}${isYou ? " (you)" : ""}`;
   }
 
+  function appendProfileName(parent, text, username) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "cmd-name";
+    button.dataset.profileUser = username;
+    button.title = `View ${username}'s profile`;
+    button.textContent = text;
+    parent.append(button);
+  }
+
   function renderCommandMessage(node, message) {
     const box = node.querySelector(".cmd-box");
     const tag = node.querySelector(".cmd-tag");
@@ -1369,11 +1690,15 @@
 
     if (message.kind === "gift") {
       tag.textContent = "*** GIFT ***";
-      appendStrong(copy, displayName(message.username, senderIsYou));
+      appendProfileName(
+        copy,
+        displayName(message.username, senderIsYou),
+        message.username
+      );
       copy.append(" gifted ");
       appendStrong(copy, amount);
       copy.append(" to ");
-      appendStrong(copy, targetLabel);
+      appendProfileName(copy, targetLabel, message.target);
       return;
     }
 
@@ -1421,7 +1746,10 @@
     if (message.kind === "flex") {
       node.querySelector(".flex-box").hidden = false;
       node.querySelector(".message-row").hidden = true;
-      node.querySelector(".flex-name").textContent = `${message.username}${mine ? " (you)" : ""}`;
+      const flexName = node.querySelector(".flex-name");
+      flexName.textContent = `${message.username}${mine ? " (you)" : ""}`;
+      flexName.dataset.profileUser = message.username;
+      flexName.title = `View ${message.username}'s profile`;
       node.querySelector(".flex-amount").textContent = formatWon(message.amount);
     } else if (EVENT_KINDS.has(message.kind)) {
       node.querySelector(".flex-box").hidden = true;
@@ -1434,6 +1762,8 @@
       const author = node.querySelector(".author");
       author.textContent = message.username;
       author.dataset.tone = String(toneFor(message.username));
+      author.dataset.profileUser = message.username;
+      author.title = `View ${message.username}'s profile`;
       node.querySelector(".you-tag").hidden = !mine;
 
       const time = node.querySelector(".time");
@@ -1681,7 +2011,6 @@
     els.flipForm.addEventListener("submit", handleFlipSubmit);
     els.flipAmount.addEventListener("input", () => {
       setFormMessage(els.flipError, "");
-      updateFlipChance();
     });
     for (const radio of els.flipForm.querySelectorAll('input[name="side"]')) {
       radio.addEventListener("change", () => setFormMessage(els.flipError, ""));
@@ -1708,6 +2037,36 @@
       scrollToBottom();
       setUnread(0);
       els.messageFeed.focus({ preventScroll: true });
+    });
+
+    els.leaderboardRefresh.addEventListener("click", () => {
+      if (state.screen === "site") {
+        loadLeaderboard();
+      }
+    });
+
+    els.profileClose.addEventListener("click", () => closeProfile());
+    els.profileModal.addEventListener("click", (event) => {
+      if (event.target === els.profileModal) {
+        closeProfile();
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !els.profileModal.hidden) {
+        event.preventDefault();
+        closeProfile();
+      }
+    });
+    document.addEventListener("click", (event) => {
+      const target =
+        event.target instanceof Element
+          ? event.target.closest("[data-profile-user]")
+          : null;
+      if (!target || state.screen !== "site") {
+        return;
+      }
+      event.preventDefault();
+      openProfile(target.dataset.profileUser);
     });
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
