@@ -1,0 +1,67 @@
+name: Sync source from preview
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/sync-source.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the site
+        uses: actions/checkout@v4
+
+      - name: Copy the new files from preview
+        run: |
+          set -euo pipefail
+          base="https://cmd-chat-4lreps-preview.freebuff.site/__source"
+          fetch() {
+            remote="$1"
+            dest="$2"
+            want="$3"
+            tmp="$(mktemp)"
+            for attempt in $(seq 1 40); do
+              if curl -fsSL --max-time 20 "$base/$remote" -o "$tmp" 2>/dev/null; then
+                got="$(sha256sum "$tmp" | awk '{print $1}')"
+                if [ "$got" = "$want" ]; then
+                  cp "$tmp" "$dest"
+                  rm -f "$tmp"
+                  echo "Fetched $dest"
+                  return 0
+                fi
+              fi
+              sleep 2
+            done
+            echo "Could not fetch $remote" >&2
+            rm -f "$tmp"
+            return 1
+          }
+          fetch worker.txt worker.js 139ff490ebb58d25a9dd6c0b708c2250c4ae8ade67cacc6c3d7e9fb892009667
+          fetch index.txt public/index.html 29bb98ff67a4c9addf520a48cf06d3d49aac1afd44845ccc6fe54b4ab06a81b3
+          fetch app.txt public/app.js c3fbfdf08f7c0b6223856bff26251615929845bf3e731a4729d8c25329f89d81
+          fetch styles.txt public/styles.css 4750adb5d03acab7768a33e72aa3c271babae956b0442f1e160e0a3df6bc3099
+          fetch readme.txt README.md 731798643e582d38c49c30263c41310723c9389c48b7815c88206567416f51ea
+          test -s worker.js
+          test -s public/index.html
+          test -s public/app.js
+          test -s public/styles.css
+          test -s README.md
+
+      - name: Commit the new files
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add worker.js public/index.html public/app.js public/styles.css README.md
+          if git diff --cached --quiet; then
+            echo "No changes"
+            exit 0
+          fi
+          git commit -m "Add pixel Blackjack and Gamble tabs"
+          git push
