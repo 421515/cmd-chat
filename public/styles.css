@@ -2932,6 +2932,10 @@ p {
     gap: 7px;
   }
 
+  .stock-list .stock-card:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
   .stock-card {
     grid-template-columns: 38px minmax(0, 1fr);
     grid-template-areas:

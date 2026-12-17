@@ -110,6 +110,25 @@ const STOCK_DEFS = [
     drift: 0.000022,
     beta: 1.05,
   },
+  {
+    symbol: "CK",
+    name: "Calvin Klein",
+    blurb: "Fashion label known for jeans and basics.",
+    start: 1250,
+    anchor: 1250,
+    vol: 0.0026,
+    drift: 0.0018,
+    beta: 0.35,
+    reversion: 0.00002,
+    downChance: 0.018,
+    downMin: 0.012,
+    downSpan: 0.04,
+    upChance: 0.015,
+    upMin: 0.006,
+    upSpan: 0.018,
+    recovery: 0.014,
+    trendDecay: 0.6,
+  },
 ];
 const STOCK_BY_SYMBOL = new Map(STOCK_DEFS.map((stock) => [stock.symbol, stock]));
 
@@ -1575,6 +1594,15 @@ function stockNormal(rand) {
   return Math.sqrt(-2 * Math.log(first)) * Math.cos(2 * Math.PI * second);
 }
 
+function stockDipEvent(def, tick) {
+  if (!def.recovery) {
+    return false;
+  }
+  const rand = stockRandomFn(tick, def.symbol);
+  stockNormal(rand);
+  return rand() < (def.downChance ?? 0.006);
+}
+
 function stockStep(def, price, prevClose, day, tick) {
   const tickDay = stockTickDay(tick);
   let close = prevClose;
@@ -1587,18 +1615,32 @@ function stockStep(def, price, prevClose, day, tick) {
   const rand = stockRandomFn(tick, def.symbol);
   const ownMove = stockNormal(rand) * def.vol;
   const newsRoll = rand();
+  const downChance = def.downChance ?? 0.006;
+  const upChance = def.upChance ?? 0.006;
+  const downMin = def.downMin ?? 0.018;
+  const downSpan = def.downSpan ?? 0.05;
+  const upMin = def.upMin ?? 0.018;
+  const upSpan = def.upSpan ?? 0.05;
   let newsMove = 0;
-  if (newsRoll < 0.006) {
-    newsMove = -(0.018 + rand() * 0.05);
-  } else if (newsRoll > 0.994) {
-    newsMove = 0.018 + rand() * 0.05;
+  if (newsRoll < downChance) {
+    newsMove = -(downMin + rand() * downSpan);
+  } else if (newsRoll > 1 - upChance) {
+    newsMove = upMin + rand() * upSpan;
   }
-  const reversion = -0.0012 * Math.log(price / def.anchor);
+  const bounce =
+    def.recovery && stockDipEvent(def, tick - 1) ? def.recovery : 0;
+  const reversionStrength = def.reversion ?? 0.0012;
+  const reversion = -reversionStrength * Math.log(price / def.anchor);
+  let drift = def.drift;
+  if (def.trendDecay) {
+    const stretch = Math.max(0, Math.log(price / def.anchor));
+    drift = drift / (1 + def.trendDecay * stretch * stretch);
+  }
   const move = Math.max(
     -0.2,
     Math.min(
       0.2,
-      def.drift + def.beta * marketMove + ownMove + newsMove + reversion
+      drift + def.beta * marketMove + ownMove + newsMove + bounce + reversion
     )
   );
   const next = Math.max(1, Math.round(price * Math.exp(move)));
@@ -1972,7 +2014,7 @@ async function handleStockTrade(request, env, side) {
       : "";
   const def = STOCK_BY_SYMBOL.get(rawSymbol);
   if (!def) {
-    return fail(400, "Pick a stock: 515, FAKR, SMSG or BAPL.");
+    return fail(400, "Pick a stock: 515, FAKR, SMSG, BAPL or CK.");
   }
   const shares = parseStockShares(payload.shares);
   if (shares === null) {
