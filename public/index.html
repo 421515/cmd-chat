@@ -157,7 +157,7 @@
               <ul>
                 <li><b>Chat</b> is the main room. Everyone who logs in sees every message. Messages stay saved on the server.</li>
                 <li><b>Wons</b> are the money at the top right. Every new account starts with <b>₩10,000</b>. Wons are play money.</li>
-                <li><b>Gamble</b> lets you open a 515 pack for <b>₩515</b> or a 777 pack for <b>₩777</b>. Each pack gives a random prize. The 515 pack pays up to ₩51,500 and the 777 pack pays up to ₩7,000,000,000. You can also play <b>Flip</b>: bet wons on heads or tails and win double your bet if the coin lands on your side.</li>
+                <li><b>Gamble</b> has two tabs: <b>Games</b> and <b>Packs</b>. Games has <b>Flip</b> (bet wons on heads or tails and win double your bet if the coin lands on your side) and <b>Blackjack</b> (play one on one against the dealer in a pixel-art popup table). Packs lets you open a 515 pack for <b>₩515</b> or a 777 pack for <b>₩777</b>. Each pack gives a random prize. The 515 pack pays up to ₩51,500 and the 777 pack pays up to ₩7,000,000,000.</li>
                 <li><b>Leaderboards</b> shows the top 10 players with the most wons. Click a username in chat or in the list to see that player's profile.</li>
                 <li><b>/flex</b> shows your real balance in the chat. Type it as a whole message. The server reads your balance, so nobody can fake it.</li>
               </ul>
@@ -198,100 +198,120 @@
           <section id="tab-gamble" class="tab-panel" data-panel="gamble" aria-label="Gamble" hidden>
             <div class="panel-pad">
               <h1 class="page-heading">GAMBLE</h1>
-              <p class="page-sub">Open a 515 pack or a 777 pack, or flip a coin and try your luck.</p>
+              <p class="page-sub">Play Flip or Blackjack against the dealer, or open a pack and try your luck.</p>
               <hr>
-              <div class="gamble-layout">
-                <div class="pack-stack">
-                  <div class="pack-box">
-                    <div class="pack-art" aria-hidden="true">
-                      <div class="pack-strip">515</div>
-                      <div class="pack-art-mark">?</div>
-                      <div class="pack-art-bottom">PACK</div>
-                    </div>
-                    <div class="pack-info">
-                      <h2>The 515 Pack</h2>
-                      <p>One pack costs <b>₩515</b>. You have <b id="gamble-balance">₩0</b>.</p>
-                      <button id="open-pack-button" class="retro-button red-button big-button" type="button">Open 515 pack (-₩515)</button>
-                      <div id="pack-result" class="pack-result" role="status" aria-live="polite" hidden></div>
-                      <p id="gamble-error" class="form-error" role="alert" hidden></p>
-                    </div>
-                  </div>
-                  <div class="pack-box">
-                    <div class="pack-art" aria-hidden="true">
-                      <div class="pack-strip">777</div>
-                      <div class="pack-art-mark">?</div>
-                      <div class="pack-art-bottom">PACK</div>
-                    </div>
-                    <div class="pack-info">
-                      <h2>The 777 Pack</h2>
-                      <p>One pack costs <b>₩777</b>. You have <b id="gamble-777-balance">₩0</b>.</p>
-                      <button id="open-pack-777-button" class="retro-button red-button big-button" type="button">Open 777 pack (-₩777)</button>
-                      <div id="pack-777-result" class="pack-result" role="status" aria-live="polite" hidden></div>
-                      <p id="gamble-777-error" class="form-error" role="alert" hidden></p>
-                    </div>
-                  </div>
-                </div>
-                <div class="odds-box">
-                  <h2>515 pack prizes</h2>
-                  <table class="odds-table">
-                    <thead><tr><th scope="col">Prize</th><th scope="col">Chance</th></tr></thead>
-                    <tbody>
-                      <tr><td>₩51,500</td><td>0.2%</td></tr>
-                      <tr><td>₩5,150</td><td>1.8%</td></tr>
-                      <tr><td>₩1,030</td><td>3%</td></tr>
-                      <tr><td>₩515</td><td>10%</td></tr>
-                      <tr><td>₩250</td><td>20%</td></tr>
-                      <tr><td>₩100</td><td>25%</td></tr>
-                      <tr><td>₩0</td><td>40%</td></tr>
-                    </tbody>
-                  </table>
-                  <h2>777 pack prizes</h2>
-                  <table class="odds-table">
-                    <thead><tr><th scope="col">Prize</th><th scope="col">Chance</th></tr></thead>
-                    <tbody>
-                      <tr><td>₩7,000,000,000</td><td>0.07%</td></tr>
-                      <tr><td>₩7,770</td><td>1.8%</td></tr>
-                      <tr><td>₩1,550</td><td>3%</td></tr>
-                      <tr><td>₩777</td><td>10%</td></tr>
-                      <tr><td>₩375</td><td>20%</td></tr>
-                      <tr><td>₩150</td><td>25%</td></tr>
-                      <tr><td>₩0</td><td>40.13%</td></tr>
-                    </tbody>
-                  </table>
-                </div>
+              <div class="gamble-tabs" role="tablist" aria-label="Gamble sections">
+                <button id="gamble-tab-games" class="gamble-tab is-active" type="button" role="tab" data-gamble-tab="games" aria-selected="true" aria-controls="gamble-panel-games">Games</button>
+                <button id="gamble-tab-packs" class="gamble-tab" type="button" role="tab" data-gamble-tab="packs" aria-selected="false" aria-controls="gamble-panel-packs">Packs</button>
               </div>
-              <hr>
-              <div class="flip-box" id="flip-game">
-                <div class="flip-art" aria-hidden="true">
-                  <div id="flip-coin" class="flip-coin">
-                    <span id="flip-coin-face" class="flip-coin-face">?</span>
+
+              <section id="gamble-panel-games" class="gamble-subpanel" role="tabpanel" aria-labelledby="gamble-tab-games">
+                <div class="game-stack">
+                  <div class="game-launch-box" id="blackjack-game">
+                    <div id="blackjack-launcher-art" class="game-launch-art" aria-hidden="true"></div>
+                    <div class="game-launch-info">
+                      <h2>Blackjack</h2>
+                      <p>Play one on one against the dealer. Get closer to 21 than the dealer without going over. Dealer stands on 17. You have <b id="blackjack-launcher-balance">₩0</b>.</p>
+                      <button id="blackjack-open-button" class="retro-button red-button big-button" type="button">Play blackjack</button>
+                      <p id="blackjack-launcher-note" class="fine">Opens at the dealer's pixel table. You can leave any time.</p>
+                    </div>
                   </div>
-                </div>
-                <div class="flip-info">
-                  <h2>Flip</h2>
-                  <p>Type a bet and pick heads or tails. If the coin lands on your side, you win double your bet. You have <b id="flip-balance">₩0</b>.</p>
-                  <form id="flip-form" class="flip-form" novalidate>
-                    <div class="flip-row">
-                      <div class="flip-field">
-                        <label for="flip-amount">Bet amount</label>
-                        <input id="flip-amount" class="flip-amount" name="amount" type="text" inputmode="numeric" maxlength="16" autocomplete="off" placeholder="100">
+                  <div class="flip-box" id="flip-game">
+                    <div class="flip-art" aria-hidden="true">
+                      <div id="flip-coin" class="flip-coin">
+                        <span id="flip-coin-face" class="flip-coin-face">?</span>
                       </div>
-                      <fieldset class="flip-side">
-                        <legend>Pick a side</legend>
-                        <label class="flip-choice"><input type="radio" name="side" value="heads"><span>Heads</span></label>
-                        <label class="flip-choice"><input type="radio" name="side" value="tails"><span>Tails</span></label>
-                      </fieldset>
                     </div>
-                    <button id="flip-button" class="retro-button red-button big-button" type="submit">Flip coin</button>
-                  </form>
-                  <div id="flip-result" class="pack-result flip-result" role="status" aria-live="polite" hidden></div>
-                  <p id="flip-error" class="form-error" role="alert" hidden></p>
+                    <div class="flip-info">
+                      <h2>Flip</h2>
+                      <p>Type a bet and pick heads or tails. If the coin lands on your side, you win double your bet. You have <b id="flip-balance">₩0</b>.</p>
+                      <form id="flip-form" class="flip-form" novalidate>
+                        <div class="flip-row">
+                          <div class="flip-field">
+                            <label for="flip-amount">Bet amount</label>
+                            <input id="flip-amount" class="flip-amount" name="amount" type="text" inputmode="numeric" maxlength="16" autocomplete="off" placeholder="100">
+                          </div>
+                          <fieldset class="flip-side">
+                            <legend>Pick a side</legend>
+                            <label class="flip-choice"><input type="radio" name="side" value="heads"><span>Heads</span></label>
+                            <label class="flip-choice"><input type="radio" name="side" value="tails"><span>Tails</span></label>
+                          </fieldset>
+                        </div>
+                        <button id="flip-button" class="retro-button red-button big-button" type="submit">Flip coin</button>
+                      </form>
+                      <div id="flip-result" class="pack-result flip-result" role="status" aria-live="polite" hidden></div>
+                      <p id="flip-error" class="form-error" role="alert" hidden></p>
+                    </div>
+                  </div>
                 </div>
-              </div>
-              <hr>
-              <h2>Your last packs</h2>
-              <ul id="pack-history" class="pack-history"></ul>
-              <p class="fine">Each open is random and uses a new roll. Wons are play money only.</p>
+              </section>
+
+              <section id="gamble-panel-packs" class="gamble-subpanel" role="tabpanel" aria-labelledby="gamble-tab-packs" hidden>
+                <div class="gamble-layout">
+                  <div class="pack-stack">
+                    <div class="pack-box">
+                      <div class="pack-art" aria-hidden="true">
+                        <div class="pack-strip">515</div>
+                        <div class="pack-art-mark">?</div>
+                        <div class="pack-art-bottom">PACK</div>
+                      </div>
+                      <div class="pack-info">
+                        <h2>The 515 Pack</h2>
+                        <p>One pack costs <b>₩515</b>. You have <b id="gamble-balance">₩0</b>.</p>
+                        <button id="open-pack-button" class="retro-button red-button big-button" type="button">Open 515 pack (-₩515)</button>
+                        <div id="pack-result" class="pack-result" role="status" aria-live="polite" hidden></div>
+                        <p id="gamble-error" class="form-error" role="alert" hidden></p>
+                      </div>
+                    </div>
+                    <div class="pack-box">
+                      <div class="pack-art" aria-hidden="true">
+                        <div class="pack-strip">777</div>
+                        <div class="pack-art-mark">?</div>
+                        <div class="pack-art-bottom">PACK</div>
+                      </div>
+                      <div class="pack-info">
+                        <h2>The 777 Pack</h2>
+                        <p>One pack costs <b>₩777</b>. You have <b id="gamble-777-balance">₩0</b>.</p>
+                        <button id="open-pack-777-button" class="retro-button red-button big-button" type="button">Open 777 pack (-₩777)</button>
+                        <div id="pack-777-result" class="pack-result" role="status" aria-live="polite" hidden></div>
+                        <p id="gamble-777-error" class="form-error" role="alert" hidden></p>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="odds-box">
+                    <h2>515 pack prizes</h2>
+                    <table class="odds-table">
+                      <thead><tr><th scope="col">Prize</th><th scope="col">Chance</th></tr></thead>
+                      <tbody>
+                        <tr><td>₩51,500</td><td>0.2%</td></tr>
+                        <tr><td>₩5,150</td><td>1.8%</td></tr>
+                        <tr><td>₩1,030</td><td>3%</td></tr>
+                        <tr><td>₩515</td><td>10%</td></tr>
+                        <tr><td>₩250</td><td>20%</td></tr>
+                        <tr><td>₩100</td><td>25%</td></tr>
+                        <tr><td>₩0</td><td>40%</td></tr>
+                      </tbody>
+                    </table>
+                    <h2>777 pack prizes</h2>
+                    <table class="odds-table">
+                      <thead><tr><th scope="col">Prize</th><th scope="col">Chance</th></tr></thead>
+                      <tbody>
+                        <tr><td>₩7,000,000,000</td><td>0.07%</td></tr>
+                        <tr><td>₩7,770</td><td>1.8%</td></tr>
+                        <tr><td>₩1,550</td><td>3%</td></tr>
+                        <tr><td>₩777</td><td>10%</td></tr>
+                        <tr><td>₩375</td><td>20%</td></tr>
+                        <tr><td>₩150</td><td>25%</td></tr>
+                        <tr><td>₩0</td><td>40.13%</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <hr>
+                <h2>Your last packs</h2>
+                <ul id="pack-history" class="pack-history"></ul>
+                <p class="fine">Each open is random and uses a new roll. Wons are play money only.</p>
+              </section>
             </div>
           </section>
 
@@ -368,7 +388,57 @@
               <strong id="profile-ratio">—</strong>
             </div>
           </div>
-          <p class="profile-note">Stats count 515 packs, 777 packs and Flip games.</p>
+          <p class="profile-note">Stats count 515 packs, 777 packs, Flip games and Blackjack hands.</p>
+        </div>
+      </div>
+    </div>
+
+    <div id="blackjack-modal" class="blackjack-modal" hidden>
+      <div class="blackjack-box" role="dialog" aria-modal="true" aria-labelledby="blackjack-title" aria-describedby="blackjack-rules">
+        <div class="blackjack-head">
+          <h2 id="blackjack-title" class="blackjack-title"><span class="blackjack-suit" aria-hidden="true">&#9824;</span> BLACKJACK <span class="blackjack-sub">515 table</span></h2>
+          <button id="blackjack-leave" class="pixel-button bj-leave" type="button">Leave table [x]</button>
+        </div>
+        <div class="blackjack-table" id="blackjack-table">
+          <div class="bj-zone bj-dealer-zone">
+            <div class="bj-deck" aria-hidden="true"></div>
+            <div id="blackjack-dealer-hand" class="bj-dealer-hand" aria-hidden="true"></div>
+            <div class="bj-zone-head">
+              <span class="bj-label">DEALER</span>
+              <span id="blackjack-dealer-total" class="bj-total">—</span>
+            </div>
+            <div id="blackjack-dealer-cards" class="bj-cards" aria-label="Dealer cards"></div>
+          </div>
+          <div id="blackjack-message" class="bj-message" role="status" aria-live="polite">Place your bet.</div>
+          <div class="bj-zone bj-player-zone">
+            <div class="bj-zone-head">
+              <span class="bj-label">YOU</span>
+              <span id="blackjack-player-total" class="bj-total">—</span>
+            </div>
+            <div id="blackjack-player-cards" class="bj-cards" aria-label="Your cards"></div>
+          </div>
+        </div>
+        <div class="blackjack-controls">
+          <form id="blackjack-bet-form" class="bj-bet-form" novalidate>
+            <div class="bj-bet-line">
+              <label for="blackjack-bet">Bet</label>
+              <input id="blackjack-bet" class="bj-bet-input" name="bet" type="text" inputmode="numeric" maxlength="16" autocomplete="off" placeholder="100">
+              <div class="bj-chips" aria-label="Quick bets">
+                <button class="pixel-chip" type="button" data-blackjack-chip="100">100</button>
+                <button class="pixel-chip" type="button" data-blackjack-chip="500">500</button>
+                <button class="pixel-chip" type="button" data-blackjack-chip="1000">1K</button>
+                <button class="pixel-chip" type="button" data-blackjack-chip="max">MAX</button>
+              </div>
+            </div>
+            <div class="bj-balance-line">Balance: <b id="blackjack-balance">₩0</b></div>
+            <button id="blackjack-deal" class="pixel-button bj-deal-button" type="submit">DEAL</button>
+          </form>
+          <div id="blackjack-actions" class="bj-actions" hidden>
+            <button id="blackjack-hit" class="pixel-button" type="button">HIT</button>
+            <button id="blackjack-stand" class="pixel-button bj-stand" type="button">STAND</button>
+          </div>
+          <p id="blackjack-error" class="form-error bj-error" role="alert" hidden></p>
+          <p id="blackjack-rules" class="bj-rules">Dealer stands on 17. Blackjack pays 3 to 2. Push returns your bet.</p>
         </div>
       </div>
     </div>

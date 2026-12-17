@@ -34,8 +34,19 @@
   const TOKEN_KEY = "site515.token";
   const CLIENT_KEY = "site515.clientId";
   const TABS = ["chat", "about", "gamble", "leaderboards"];
+  const GAMBLE_TABS = ["games", "packs"];
   const EVENT_KINDS = new Set(["gift", "grant", "set", "take", "reset"]);
   const REPLY_TITLES = { help: "COMMANDS", users: "ACCOUNTS", owner: "OWNER" };
+  const CARD_RE = /^(A|[2-9]|10|[JQK])[SHDC]$/;
+  const BLACKJACK_STATUSES = new Set([
+    "active",
+    "player_blackjack",
+    "dealer_blackjack",
+    "win",
+    "lose",
+    "push",
+    "bust",
+  ]);
 
   const rawConfig = window.CMD_CHAT_CONFIG || {};
   const API_BASE =
@@ -145,6 +156,34 @@
     flipError: byId("flip-error"),
     flipCoin: byId("flip-coin"),
     flipCoinFace: byId("flip-coin-face"),
+    gambleTabButtons: Array.from(document.querySelectorAll(".gamble-tab")),
+    gamblePanels: {
+      games: byId("gamble-panel-games"),
+      packs: byId("gamble-panel-packs"),
+    },
+    blackjackLauncherArt: byId("blackjack-launcher-art"),
+    blackjackLauncherBalance: byId("blackjack-launcher-balance"),
+    blackjackOpenButton: byId("blackjack-open-button"),
+    blackjackLauncherNote: byId("blackjack-launcher-note"),
+    blackjackModal: byId("blackjack-modal"),
+    blackjackLeave: byId("blackjack-leave"),
+    blackjackDealerHand: byId("blackjack-dealer-hand"),
+    blackjackDealerCards: byId("blackjack-dealer-cards"),
+    blackjackDealerTotal: byId("blackjack-dealer-total"),
+    blackjackPlayerCards: byId("blackjack-player-cards"),
+    blackjackPlayerTotal: byId("blackjack-player-total"),
+    blackjackMessage: byId("blackjack-message"),
+    blackjackBetForm: byId("blackjack-bet-form"),
+    blackjackBet: byId("blackjack-bet"),
+    blackjackChipButtons: Array.from(
+      document.querySelectorAll("[data-blackjack-chip]")
+    ),
+    blackjackBalance: byId("blackjack-balance"),
+    blackjackDeal: byId("blackjack-deal"),
+    blackjackActions: byId("blackjack-actions"),
+    blackjackHit: byId("blackjack-hit"),
+    blackjackStand: byId("blackjack-stand"),
+    blackjackError: byId("blackjack-error"),
     leaderboardRefresh: byId("leaderboard-refresh"),
     leaderboardBody: byId("leaderboard-body"),
     leaderboardEmpty: byId("leaderboard-empty"),
@@ -242,6 +281,16 @@
     sending: false,
     openingPack: false,
     flipping: false,
+    gambleTab: "games",
+    blackjackOpen: false,
+    blackjackHand: null,
+    blackjackLoading: false,
+    blackjackBusy: false,
+    blackjackAction: "",
+    blackjackError: "",
+    blackjackLoadId: 0,
+    blackjackReturnFocus: null,
+    blackjackHandTimer: 0,
     walletEpoch: 0,
     leaderboard: [],
     leaderboardLoading: false,
@@ -373,6 +422,98 @@
       losses: value.losses,
       winRate,
       lossRate,
+    };
+  }
+
+  function isCardCode(value) {
+    return typeof value === "string" && CARD_RE.test(value);
+  }
+
+  function normalizeBlackjackHand(value) {
+    if (!value || typeof value !== "object") {
+      return null;
+    }
+    const id = Number(value.id);
+    const bet = Number(value.bet);
+    const status = typeof value.status === "string" ? value.status : "";
+    if (
+      !Number.isInteger(id) ||
+      id < 1 ||
+      !Number.isInteger(bet) ||
+      bet < 1 ||
+      !BLACKJACK_STATUSES.has(status)
+    ) {
+      return null;
+    }
+    if (
+      !Array.isArray(value.playerCards) ||
+      value.playerCards.length < 2 ||
+      value.playerCards.length > 20 ||
+      !value.playerCards.every(isCardCode)
+    ) {
+      return null;
+    }
+    if (
+      !Array.isArray(value.dealerCards) ||
+      value.dealerCards.length < 1 ||
+      value.dealerCards.length > 20 ||
+      !value.dealerCards.every(isCardCode)
+    ) {
+      return null;
+    }
+    if (typeof value.dealerHidden !== "boolean") {
+      return null;
+    }
+    const active = status === "active";
+    if (active) {
+      if (!value.dealerHidden || value.dealerCards.length !== 1) {
+        return null;
+      }
+    } else if (value.dealerHidden || value.dealerCards.length < 2) {
+      return null;
+    }
+    const playerTotal = Number(value.playerTotal);
+    if (
+      !Number.isInteger(playerTotal) ||
+      playerTotal < 0 ||
+      playerTotal > 99
+    ) {
+      return null;
+    }
+    let dealerTotal = null;
+    if (active) {
+      if (value.dealerTotal !== null) {
+        return null;
+      }
+    } else {
+      dealerTotal = Number(value.dealerTotal);
+      if (
+        !Number.isInteger(dealerTotal) ||
+        dealerTotal < 0 ||
+        dealerTotal > 99
+      ) {
+        return null;
+      }
+    }
+    const payout = Number(value.payout);
+    if (!Number.isInteger(payout) || payout < 0) {
+      return null;
+    }
+    const createdAt = Number(value.createdAt);
+    if (!Number.isFinite(createdAt) || createdAt <= 0) {
+      return null;
+    }
+    return {
+      id,
+      bet,
+      status,
+      playerCards: value.playerCards.slice(),
+      dealerCards: value.dealerCards.slice(),
+      dealerHidden: value.dealerHidden,
+      playerTotal,
+      dealerTotal,
+      payout,
+      createdAt,
     };
   }
 
@@ -823,8 +964,11 @@
     els.gambleBalances["515"].textContent = formatWon(balance);
     els.gambleBalances["777"].textContent = formatWon(balance);
     els.flipBalance.textContent = formatWon(balance);
+    els.blackjackLauncherBalance.textContent = formatWon(balance);
+    els.blackjackBalance.textContent = formatWon(balance);
     renderGambleButton();
     renderFlipButton();
+    renderBlackjackLauncher();
   }
 
   function enterSite(data) {
@@ -890,6 +1034,22 @@
     }
   }
 
+  function setGambleTab(tab) {
+    if (!GAMBLE_TABS.includes(tab)) {
+      tab = "games";
+    }
+    state.gambleTab = tab;
+    for (const button of els.gambleTabButtons) {
+      const active = button.dataset.gambleTab === tab;
+      button.classList.toggle("is-active", active);
+      button.setAttribute("aria-selected", String(active));
+      button.tabIndex = active ? 0 : -1;
+    }
+    for (const name of GAMBLE_TABS) {
+      els.gamblePanels[name].hidden = name !== tab;
+    }
+  }
+
   function resetChatState() {
     state.generation += 1;
     state.walletEpoch += 1;
@@ -926,6 +1086,19 @@
     state.flipping = false;
     renderGambleButton();
     renderFlipButton();
+    closeBlackjack({ restoreFocus: false });
+    window.clearTimeout(state.blackjackHandTimer);
+    state.blackjackLoadId += 1;
+    state.blackjackHand = null;
+    state.blackjackLoading = false;
+    state.blackjackBusy = false;
+    state.blackjackAction = "";
+    state.blackjackError = "";
+    state.blackjackReturnFocus = null;
+    els.blackjackBetForm.reset();
+    setFormMessage(els.blackjackError, "");
+    setGambleTab("games");
+    renderBlackjackUi();
     state.leaderboard = [];
     state.leaderboardLoading = false;
     els.leaderboardBody.replaceChildren();
@@ -1230,6 +1403,845 @@
       els.flipCoin.classList.remove("is-flipping");
       renderFlipButton();
       renderGambleButton();
+    }
+  }
+
+  /* ---------- Blackjack pixel art and table ---------- */
+
+  const PIXEL_HAND_COLORS = {
+    outline: "#2b1726",
+    dark: "#a34e49",
+    mid: "#cf7a63",
+    light: "#e9a67a",
+    hi: "#f8cda2",
+    cuffDark: "#252a42",
+    cuff: "#3e476f",
+    cuffHi: "#6b76aa",
+  };
+
+  const PIXEL_HAND_RECTS = [
+    [5, 5, 6, 12, "outline"],
+    [10, 2, 6, 13, "outline"],
+    [15, 3, 6, 13, "outline"],
+    [20, 7, 6, 10, "outline"],
+    [1, 10, 8, 7, "outline"],
+    [5, 10, 21, 12, "outline"],
+    [10, 21, 11, 6, "outline"],
+    [9, 26, 14, 6, "outline"],
+    [6, 6, 4, 10, "mid"],
+    [11, 3, 4, 12, "mid"],
+    [16, 4, 4, 12, "mid"],
+    [21, 8, 4, 8, "mid"],
+    [2, 11, 5, 4, "mid"],
+    [6, 6, 4, 2, "hi"],
+    [6, 8, 2, 8, "light"],
+    [11, 3, 4, 2, "hi"],
+    [11, 5, 2, 10, "light"],
+    [16, 4, 4, 2, "hi"],
+    [16, 6, 2, 10, "light"],
+    [21, 8, 4, 2, "hi"],
+    [21, 10, 2, 6, "light"],
+    [2, 11, 4, 2, "hi"],
+    [2, 13, 2, 2, "light"],
+    [6, 11, 19, 10, "mid"],
+    [6, 11, 13, 2, "light"],
+    [7, 13, 8, 4, "hi"],
+    [11, 16, 5, 1, "dark"],
+    [20, 14, 5, 7, "dark"],
+    [8, 19, 12, 2, "dark"],
+    [11, 21, 9, 5, "mid"],
+    [11, 21, 2, 5, "light"],
+    [18, 22, 2, 4, "dark"],
+    [10, 27, 12, 5, "cuff"],
+    [10, 27, 12, 1, "cuffHi"],
+    [10, 29, 12, 1, "cuffDark"],
+  ];
+
+  const RANK_GLYPHS = {
+    A: [".X.", "X.X", "XXX", "X.X", "X.X"],
+    "2": ["XX.", "..X", ".X.", "X..", "XXX"],
+    "3": ["XXX", "..X", ".XX", "..X", "XXX"],
+    "4": ["X.X", "X.X", "XXX", "..X", "..X"],
+    "5": ["XXX", "X..", "XXX", "..X", "XXX"],
+    "6": ["XXX", "X..", "XXX", "X.X", "XXX"],
+    "7": ["XXX", "..X", ".X.", ".X.", ".X."],
+    "8": ["XXX", "X.X", "XXX", "X.X", "XXX"],
+    "9": ["XXX", "X.X", "XXX", "..X", "XXX"],
+    "1": [".X.", "XX.", ".X.", ".X.", "XXX"],
+    "0": ["XXX", "X.X", "X.X", "X.X", "XXX"],
+    J: ["XXX", "..X", "..X", "X.X", ".X."],
+    Q: ["XXX", "X.X", "X.X", "XXX", "..X"],
+    K: ["X.X", "X.X", "XX.", "X.X", "X.X"],
+  };
+
+  const SUIT_PATTERNS = {
+    H: [".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."],
+    D: ["...X...", "..XXX..", ".XXXXX.", "XXXXXXX", ".XXXXX.", "..XXX..", "...X..."],
+    S: ["...X...", "..XXX..", ".XXXXX.", "XXXXXXX", ".XXXXX.", "...X...", "..XXX.."],
+    C: ["..XXX..", "..XXX..", ".XXXXX.", "XXX.XXX", "XXXXXXX", "..XXX..", "...X..."],
+  };
+
+  const SUIT_NAMES = {
+    S: "spades",
+    H: "hearts",
+    D: "diamonds",
+    C: "clubs",
+  };
+
+  const PIP_LAYOUTS = {
+    "2": [
+      [21, 18],
+      [21, 45],
+    ],
+    "3": [
+      [21, 14],
+      [21, 31],
+      [21, 48],
+    ],
+    "4": [
+      [14, 16],
+      [29, 16],
+      [14, 43],
+      [29, 43],
+    ],
+    "5": [
+      [14, 16],
+      [29, 16],
+      [21, 30],
+      [14, 44],
+      [29, 44],
+    ],
+    "6": [
+      [14, 14],
+      [29, 14],
+      [14, 31],
+      [29, 31],
+      [14, 48],
+      [29, 48],
+    ],
+    "7": [
+      [14, 14],
+      [29, 14],
+      [21, 23],
+      [14, 31],
+      [29, 31],
+      [14, 48],
+      [29, 48],
+    ],
+    "8": [
+      [14, 14],
+      [29, 14],
+      [21, 23],
+      [14, 31],
+      [29, 31],
+      [21, 39],
+      [14, 48],
+      [29, 48],
+    ],
+    "9": [
+      [14, 13],
+      [29, 13],
+      [14, 24],
+      [29, 24],
+      [21, 31],
+      [14, 38],
+      [29, 38],
+      [14, 49],
+      [29, 49],
+    ],
+    "10": [
+      [14, 16],
+      [29, 16],
+      [21, 22],
+      [14, 25],
+      [29, 25],
+      [14, 35],
+      [29, 35],
+      [21, 39],
+      [14, 44],
+      [29, 44],
+    ],
+  };
+
+  function pixelHandSvg() {
+    const rects = PIXEL_HAND_RECTS.map(
+      ([x, y, width, height, color]) =>
+        `<rect x="${x}" y="${y}" width="${width}" height="${height}" fill="${PIXEL_HAND_COLORS[color]}"/>`
+    ).join("");
+    return `<svg class="pixel-hand" viewBox="0 0 32 32" shape-rendering="crispEdges" aria-hidden="true" focusable="false">${rects}</svg>`;
+  }
+
+  function svgPattern(x, y, scale, rows, color) {
+    let out = "";
+    for (let ry = 0; ry < rows.length; ry += 1) {
+      const row = rows[ry];
+      let start = -1;
+      for (let rx = 0; rx <= row.length; rx += 1) {
+        const on = rx < row.length && row[rx] === "X";
+        if (on && start < 0) {
+          start = rx;
+        }
+        if (!on && start >= 0) {
+          out += `<rect x="${x + start * scale}" y="${y + ry * scale}" width="${
+            (rx - start) * scale
+          }" height="${scale}" fill="${color}"/>`;
+          start = -1;
+        }
+      }
+    }
+    return out;
+  }
+
+  function svgGlyph(text, x, y, scale, color) {
+    let out = "";
+    let cursor = x;
+    for (const char of String(text)) {
+      const rows = RANK_GLYPHS[char];
+      if (!rows) {
+        continue;
+      }
+      out += svgPattern(cursor, y, scale, rows, color);
+      cursor += (rows[0].length + 1) * scale;
+    }
+    return out;
+  }
+
+  function cardCornerMarkup(rank, suit, color) {
+    const single = rank.length === 1;
+    const suitX = single ? 4 : 7;
+    return (
+      svgGlyph(rank, 4, 4, 2, color) +
+      svgPattern(suitX, 17, 1, SUIT_PATTERNS[suit], color)
+    );
+  }
+
+  function faceCardMarkup(suit, color) {
+    const clothes = suit === "H" || suit === "D" ? "#c62b2d" : "#3d3f79";
+    const gold = "#e8b63b";
+    const skin = "#f2c39c";
+    const shade = "#d99a76";
+    return [
+      `<rect x="11" y="19" width="28" height="35" fill="#1c1722"/>`,
+      `<rect x="13" y="21" width="24" height="31" fill="#efe2c6"/>`,
+      `<rect x="17" y="24" width="16" height="3" fill="${gold}"/>`,
+      `<rect x="17" y="21" width="3" height="3" fill="${gold}"/>`,
+      `<rect x="23" y="20" width="4" height="4" fill="${gold}"/>`,
+      `<rect x="30" y="21" width="3" height="3" fill="${gold}"/>`,
+      `<rect x="24" y="23" width="2" height="2" fill="${color}"/>`,
+      `<rect x="17" y="28" width="2" height="12" fill="#5a342c"/>`,
+      `<rect x="31" y="28" width="2" height="12" fill="#5a342c"/>`,
+      `<rect x="19" y="28" width="12" height="10" fill="${skin}"/>`,
+      `<rect x="19" y="36" width="12" height="2" fill="${shade}"/>`,
+      `<rect x="21" y="31" width="2" height="2" fill="#1c1722"/>`,
+      `<rect x="27" y="31" width="2" height="2" fill="#1c1722"/>`,
+      `<rect x="24" y="34" width="2" height="2" fill="${shade}"/>`,
+      `<rect x="22" y="37" width="6" height="1" fill="#8b2b2b"/>`,
+      `<rect x="15" y="40" width="20" height="12" fill="${clothes}"/>`,
+      `<rect x="15" y="40" width="20" height="2" fill="${gold}"/>`,
+      `<rect x="20" y="42" width="10" height="4" fill="#f7f1e1"/>`,
+      `<rect x="24" y="44" width="2" height="8" fill="${gold}"/>`,
+      `<rect x="17" y="45" width="2" height="2" fill="${gold}"/>`,
+      `<rect x="31" y="45" width="2" height="2" fill="${gold}"/>`,
+    ].join("");
+  }
+
+  function cardFaceSvg(code) {
+    const rank = code.slice(0, -1);
+    const suit = code.slice(-1);
+    const red = suit === "H" || suit === "D";
+    const color = red ? "#d3262a" : "#1c1722";
+    let center = "";
+    if (rank === "A") {
+      center = svgPattern(18, 28, 2, SUIT_PATTERNS[suit], color);
+    } else if (rank === "J" || rank === "Q" || rank === "K") {
+      center = faceCardMarkup(suit, color);
+    } else if (PIP_LAYOUTS[rank]) {
+      center = PIP_LAYOUTS[rank]
+        .map(([x, y]) => svgPattern(x, y, 1, SUIT_PATTERNS[suit], color))
+        .join("");
+    }
+    const corner = cardCornerMarkup(rank, suit, color);
+    return `<svg class="bj-card-svg" viewBox="0 0 50 70" shape-rendering="crispEdges" aria-hidden="true" focusable="false"><rect x="0" y="0" width="50" height="70" fill="#1c1722"/><rect x="2" y="2" width="46" height="66" fill="#fbf6e8"/>${corner}<g transform="rotate(180 25 35)">${corner}</g>${center}</svg>`;
+  }
+
+  function cardBackSvg() {
+    const gold = "#f2c14e";
+    const pattern = [
+      svgPattern(18, 28, 2, SUIT_PATTERNS.D, gold),
+      svgPattern(8, 12, 1, SUIT_PATTERNS.D, gold),
+      svgPattern(35, 12, 1, SUIT_PATTERNS.D, gold),
+      svgPattern(8, 51, 1, SUIT_PATTERNS.D, gold),
+      svgPattern(35, 51, 1, SUIT_PATTERNS.D, gold),
+    ].join("");
+    return `<svg class="bj-card-svg" viewBox="0 0 50 70" shape-rendering="crispEdges" aria-hidden="true" focusable="false"><rect x="0" y="0" width="50" height="70" fill="#1c1722"/><rect x="2" y="2" width="46" height="66" fill="#7a1c2a"/><rect x="5" y="5" width="40" height="60" fill="#a12636"/><rect x="7" y="7" width="36" height="56" fill="#8d1e2e"/>${pattern}</svg>`;
+  }
+
+  function cardLabel(code) {
+    const rank = code.slice(0, -1);
+    const suit = code.slice(-1);
+    const names = { A: "Ace", J: "Jack", Q: "Queen", K: "King" };
+    return `${names[rank] || rank} of ${SUIT_NAMES[suit] || "cards"}`;
+  }
+
+  function createBlackjackCardElement(code, faceUp, options = {}) {
+    const card = document.createElement("div");
+    card.className = "bj-card";
+    if (options.enter) {
+      card.classList.add("is-enter");
+    }
+    if (options.late) {
+      card.classList.add("is-late");
+    }
+    if (options.reveal) {
+      card.classList.add("is-reveal");
+    }
+    card.innerHTML = faceUp ? cardFaceSvg(code) : cardBackSvg();
+    return card;
+  }
+
+  function renderBlackjackLauncher() {
+    if (!els.blackjackOpenButton) {
+      return;
+    }
+    const active = Boolean(
+      state.blackjackHand && state.blackjackHand.status === "active"
+    );
+    els.blackjackOpenButton.textContent = active
+      ? "Resume blackjack hand"
+      : "Play blackjack";
+    els.blackjackLauncherNote.textContent = active
+      ? "You have a hand in progress at the dealer's table."
+      : "Opens at the dealer's pixel table. You can leave any time.";
+  }
+
+  function animateDealerHand() {
+    if (!els.blackjackDealerHand) {
+      return;
+    }
+    els.blackjackDealerHand.classList.remove("is-dealing");
+    void els.blackjackDealerHand.offsetWidth;
+    els.blackjackDealerHand.classList.add("is-dealing");
+    window.clearTimeout(state.blackjackHandTimer);
+    state.blackjackHandTimer = window.setTimeout(() => {
+      els.blackjackDealerHand.classList.remove("is-dealing");
+    }, 520);
+  }
+
+  function blackjackResultText(hand) {
+    const bet = formatWon(hand.bet);
+    const won = formatWon(Math.max(0, hand.payout - hand.bet));
+    switch (hand.status) {
+      case "player_blackjack":
+        return `BLACKJACK! You win ${won}.`;
+      case "dealer_blackjack":
+        return `Dealer has blackjack. You lose ${bet}.`;
+      case "win":
+        return `You win ${won}!`;
+      case "push":
+        return `Push. Your ${bet} bet is returned.`;
+      case "bust":
+        return `Bust! You lose ${bet}.`;
+      case "lose":
+        return `Dealer wins. You lose ${bet}.`;
+      default:
+        return "";
+    }
+  }
+
+  function blackjackMessageText() {
+    if (state.blackjackLoading) {
+      return "Shuffling the deck...";
+    }
+    if (state.blackjackBusy) {
+      if (state.blackjackAction === "deal") {
+        return "Dealing...";
+      }
+      if (state.blackjackAction === "hit") {
+        return "Hit me...";
+      }
+      return "Dealer's turn...";
+    }
+    const hand = state.blackjackHand;
+    if (!hand) {
+      return "Place your bet.";
+    }
+    if (hand.status === "active") {
+      return "Your turn. Hit or stand.";
+    }
+    return blackjackResultText(hand);
+  }
+
+  function blackjackOutcomeKind(hand) {
+    if (!hand || hand.status === "active") {
+      return "neutral";
+    }
+    if (hand.status === "win" || hand.status === "player_blackjack") {
+      return "win";
+    }
+    if (hand.status === "push") {
+      return "push";
+    }
+    return "lose";
+  }
+
+  function renderBlackjackCards(anim = {}) {
+    const hand = state.blackjackHand;
+    els.blackjackDealerCards.replaceChildren();
+    els.blackjackPlayerCards.replaceChildren();
+    if (!hand) {
+      els.blackjackDealerTotal.textContent = "—";
+      els.blackjackPlayerTotal.textContent = "—";
+      els.blackjackDealerTotal.dataset.bust = "false";
+      els.blackjackPlayerTotal.dataset.bust = "false";
+      els.blackjackDealerCards.setAttribute("aria-label", "Dealer cards: none");
+      els.blackjackPlayerCards.setAttribute("aria-label", "Your cards: none");
+      return;
+    }
+
+    const allEnter = anim.allEnter === true;
+    const reveal = anim.revealDealer === true;
+    hand.playerCards.forEach((code, index) => {
+      const isNew =
+        allEnter ||
+        (Number.isInteger(anim.playerNewFrom) && index >= anim.playerNewFrom);
+      els.blackjackPlayerCards.append(
+        createBlackjackCardElement(code, true, {
+          enter: isNew,
+          late: !allEnter && isNew,
+        })
+      );
+    });
+
+    const dealerFaces = hand.dealerCards.slice();
+    if (hand.dealerHidden) {
+      dealerFaces.push(null);
+    }
+    dealerFaces.forEach((code, index) => {
+      let enter = allEnter;
+      let revealCard = false;
+      if (reveal && index === 1) {
+        revealCard = true;
+      } else if (reveal && index >= 2) {
+        enter = true;
+      }
+      els.blackjackDealerCards.append(
+        createBlackjackCardElement(code, code !== null, {
+          enter: enter && !revealCard,
+          reveal: revealCard,
+        })
+      );
+    });
+
+    els.blackjackDealerTotal.textContent = hand.dealerHidden
+      ? "?"
+      : String(hand.dealerTotal);
+    els.blackjackPlayerTotal.textContent = String(hand.playerTotal);
+    els.blackjackDealerTotal.dataset.bust =
+      !hand.dealerHidden && hand.dealerTotal > 21 ? "true" : "false";
+    els.blackjackPlayerTotal.dataset.bust =
+      hand.playerTotal > 21 ? "true" : "false";
+    const dealerNames = hand.dealerHidden
+      ? hand.dealerCards.map(cardLabel).concat("one face-down card")
+      : hand.dealerCards.map(cardLabel);
+    els.blackjackDealerCards.setAttribute(
+      "aria-label",
+      `Dealer cards: ${dealerNames.join(", ")}`
+    );
+    els.blackjackPlayerCards.setAttribute(
+      "aria-label",
+      `Your cards: ${hand.playerCards.map(cardLabel).join(", ")}`
+    );
+  }
+
+  function renderBlackjackUi(anim = {}) {
+    const hand = state.blackjackHand;
+    const active = Boolean(hand && hand.status === "active");
+    const finished = Boolean(hand && hand.status !== "active");
+    const loading = state.blackjackLoading;
+    const busy = state.blackjackBusy;
+    const action = state.blackjackAction;
+
+    renderBlackjackCards(anim);
+    els.blackjackMessage.textContent = blackjackMessageText();
+    let tone = "neutral";
+    if (!loading && !busy) {
+      if (active) {
+        tone = "active";
+      } else if (finished) {
+        tone = blackjackOutcomeKind(hand);
+      }
+    }
+    els.blackjackMessage.dataset.outcome = tone;
+    els.blackjackModal.dataset.hand = active
+      ? "active"
+      : finished
+        ? "done"
+        : "idle";
+
+    setFormMessage(els.blackjackError, state.blackjackError);
+
+    const showBet = !loading && !active && !(busy && action === "deal");
+    els.blackjackBetForm.hidden = !showBet;
+    els.blackjackActions.hidden = !active;
+    els.blackjackBet.disabled = busy || loading;
+    els.blackjackDeal.disabled = busy || loading;
+    els.blackjackDeal.textContent = loading
+      ? "LOADING..."
+      : busy && action === "deal"
+        ? "DEALING..."
+        : finished
+          ? "DEAL AGAIN"
+          : "DEAL";
+    for (const chip of els.blackjackChipButtons) {
+      chip.disabled = busy || loading;
+    }
+    els.blackjackHit.disabled = busy || loading || !active;
+    els.blackjackStand.disabled = busy || loading || !active;
+    els.blackjackHit.textContent = busy && action === "hit" ? "HITTING..." : "HIT";
+    els.blackjackStand.textContent =
+      busy && action === "stand" ? "STANDING..." : "STAND";
+    els.blackjackBalance.textContent = formatWon(
+      state.user ? state.user.balance : 0
+    );
+    els.blackjackLeave.disabled = false;
+    renderBlackjackLauncher();
+  }
+
+  function openBlackjack() {
+    if (state.screen !== "site" || !state.user) {
+      return;
+    }
+    state.blackjackOpen = true;
+    state.blackjackReturnFocus =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+    state.blackjackError = "";
+    els.blackjackModal.hidden = false;
+    renderBlackjackUi();
+    if (!state.blackjackBusy) {
+      loadBlackjackTable();
+    }
+    window.requestAnimationFrame(() => {
+      if (state.blackjackOpen) {
+        els.blackjackLeave.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  function closeBlackjack(options = {}) {
+    const restoreFocus = options.restoreFocus !== false;
+    if (!state.blackjackOpen && els.blackjackModal.hidden) {
+      return;
+    }
+    state.blackjackOpen = false;
+    els.blackjackModal.hidden = true;
+    state.blackjackError = "";
+    window.clearTimeout(state.blackjackHandTimer);
+    if (els.blackjackDealerHand) {
+      els.blackjackDealerHand.classList.remove("is-dealing");
+    }
+    renderBlackjackLauncher();
+    const target = state.blackjackReturnFocus;
+    state.blackjackReturnFocus = null;
+    if (
+      restoreFocus &&
+      target &&
+      document.contains(target) &&
+      typeof target.focus === "function"
+    ) {
+      target.focus({ preventScroll: true });
+    }
+  }
+
+  async function loadBlackjackTable() {
+    if (state.screen !== "site" || !state.user) {
+      return;
+    }
+    state.blackjackLoadId += 1;
+    const requestId = state.blackjackLoadId;
+    state.blackjackLoading = true;
+    state.blackjackError = "";
+    if (state.blackjackOpen) {
+      renderBlackjackUi();
+    }
+    try {
+      const data = await api("/api/gamble/blackjack");
+      if (requestId !== state.blackjackLoadId || state.screen !== "site") {
+        return;
+      }
+      if (
+        !data ||
+        !Number.isInteger(data.balance) ||
+        data.balance < 0
+      ) {
+        throw new ApiError("The server sent an invalid reply.", 502);
+      }
+      let hand = null;
+      if (data.hand !== null && data.hand !== undefined) {
+        hand = normalizeBlackjackHand(data.hand);
+        if (!hand) {
+          throw new ApiError("The server sent an invalid reply.", 502);
+        }
+      }
+      state.blackjackLoading = false;
+      state.user.balance = data.balance;
+      state.blackjackHand = hand;
+      updateAccountUi();
+      if (state.blackjackOpen) {
+        renderBlackjackUi();
+      } else {
+        renderBlackjackLauncher();
+      }
+    } catch (error) {
+      if (requestId !== state.blackjackLoadId) {
+        return;
+      }
+      state.blackjackLoading = false;
+      if (error instanceof ApiError && error.status === 401) {
+        expireSession("Your session ended. Enter the site password again.");
+        return;
+      }
+      state.blackjackError =
+        error instanceof ApiError
+          ? error.message
+          : "Something went wrong. Try again.";
+      if (state.blackjackOpen) {
+        renderBlackjackUi();
+      }
+    }
+  }
+
+  function handleBlackjackChip(chip) {
+    if (state.blackjackBusy || state.blackjackLoading || !state.user) {
+      return;
+    }
+    const value =
+      chip === "max"
+        ? state.user.balance
+        : Number(chip);
+    if (!Number.isSafeInteger(value) || value < 1) {
+      return;
+    }
+    els.blackjackBet.value = String(value);
+    state.blackjackError = "";
+    setFormMessage(els.blackjackError, "");
+  }
+
+  async function handleBlackjackDeal(event) {
+    event.preventDefault();
+    if (
+      state.screen !== "site" ||
+      !state.user ||
+      state.blackjackLoading ||
+      state.blackjackBusy
+    ) {
+      return;
+    }
+    const amount = parseBetAmount(els.blackjackBet.value);
+    if (amount === null) {
+      state.blackjackError = "Use a whole number of wons above 0, like 100.";
+      renderBlackjackUi();
+      els.blackjackBet.focus({ preventScroll: true });
+      return;
+    }
+    if (state.user.balance < amount) {
+      state.blackjackError = `Not enough wons. You have ${formatWon(
+        state.user.balance
+      )}.`;
+      renderBlackjackUi();
+      els.blackjackBet.focus({ preventScroll: true });
+      return;
+    }
+
+    state.walletEpoch += 1;
+    state.blackjackBusy = true;
+    state.blackjackAction = "deal";
+    state.blackjackError = "";
+    state.blackjackHand = null;
+    renderBlackjackUi();
+    animateDealerHand();
+
+    try {
+      const [data] = await Promise.all([
+        api("/api/gamble/blackjack/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ bet: amount }),
+        }),
+        delay(480),
+      ]);
+      const hand = normalizeBlackjackHand(data && data.hand);
+      if (
+        !hand ||
+        !Number.isInteger(data.balance) ||
+        data.balance < 0
+      ) {
+        throw new ApiError("The server sent an invalid reply.", 502);
+      }
+      state.blackjackBusy = false;
+      state.blackjackAction = "";
+      state.blackjackHand = hand;
+      state.user.balance = data.balance;
+      state.blackjackError = "";
+      updateAccountUi();
+      renderBlackjackUi({
+        allEnter: true,
+        revealDealer: hand.status !== "active",
+      });
+    } catch (error) {
+      state.blackjackBusy = false;
+      state.blackjackAction = "";
+      if (error instanceof ApiError && error.status === 401) {
+        expireSession("Your session ended. Enter the site password again.");
+        return;
+      }
+      state.blackjackError =
+        error instanceof ApiError
+          ? error.message
+          : "Something went wrong. Try again.";
+      if (state.blackjackOpen) {
+        renderBlackjackUi();
+      }
+    }
+  }
+
+  async function handleBlackjackHit() {
+    const hand = state.blackjackHand;
+    if (
+      state.screen !== "site" ||
+      !state.user ||
+      !hand ||
+      hand.status !== "active" ||
+      state.blackjackLoading ||
+      state.blackjackBusy
+    ) {
+      return;
+    }
+    const playerNewFrom = hand.playerCards.length;
+    state.walletEpoch += 1;
+    state.blackjackBusy = true;
+    state.blackjackAction = "hit";
+    state.blackjackError = "";
+    renderBlackjackUi();
+    animateDealerHand();
+
+    try {
+      const [data] = await Promise.all([
+        api("/api/gamble/blackjack/hit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ handId: hand.id }),
+        }),
+        delay(360),
+      ]);
+      const next = normalizeBlackjackHand(data && data.hand);
+      if (
+        !next ||
+        !Number.isInteger(data.balance) ||
+        data.balance < 0
+      ) {
+        throw new ApiError("The server sent an invalid reply.", 502);
+      }
+      const revealed = next.status !== "active";
+      state.blackjackBusy = false;
+      state.blackjackAction = "";
+      state.blackjackHand = next;
+      state.user.balance = data.balance;
+      state.blackjackError = "";
+      updateAccountUi();
+      renderBlackjackUi({ playerNewFrom, revealDealer: revealed });
+    } catch (error) {
+      state.blackjackBusy = false;
+      state.blackjackAction = "";
+      if (error instanceof ApiError && error.status === 401) {
+        expireSession("Your session ended. Enter the site password again.");
+        return;
+      }
+      if (error instanceof ApiError && error.status === 409) {
+        await loadBlackjackTable();
+        return;
+      }
+      state.blackjackError =
+        error instanceof ApiError
+          ? error.message
+          : "Something went wrong. Try again.";
+      if (state.blackjackOpen) {
+        renderBlackjackUi();
+      }
+    }
+  }
+
+  async function handleBlackjackStand() {
+    const hand = state.blackjackHand;
+    if (
+      state.screen !== "site" ||
+      !state.user ||
+      !hand ||
+      hand.status !== "active" ||
+      state.blackjackLoading ||
+      state.blackjackBusy
+    ) {
+      return;
+    }
+    state.walletEpoch += 1;
+    state.blackjackBusy = true;
+    state.blackjackAction = "stand";
+    state.blackjackError = "";
+    renderBlackjackUi();
+    animateDealerHand();
+
+    try {
+      const [data] = await Promise.all([
+        api("/api/gamble/blackjack/stand", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ handId: hand.id }),
+        }),
+        delay(620),
+      ]);
+      const next = normalizeBlackjackHand(data && data.hand);
+      if (
+        !next ||
+        !Number.isInteger(data.balance) ||
+        data.balance < 0
+      ) {
+        throw new ApiError("The server sent an invalid reply.", 502);
+      }
+      state.blackjackBusy = false;
+      state.blackjackAction = "";
+      state.blackjackHand = next;
+      state.user.balance = data.balance;
+      state.blackjackError = "";
+      updateAccountUi();
+      renderBlackjackUi({ revealDealer: true });
+    } catch (error) {
+      state.blackjackBusy = false;
+      state.blackjackAction = "";
+      if (error instanceof ApiError && error.status === 401) {
+        expireSession("Your session ended. Enter the site password again.");
+        return;
+      }
+      if (error instanceof ApiError && error.status === 409) {
+        await loadBlackjackTable();
+        return;
+      }
+      state.blackjackError =
+        error instanceof ApiError
+          ? error.message
+          : "Something went wrong. Try again.";
+      if (state.blackjackOpen) {
+        renderBlackjackUi();
+      }
+    }
+  }
+
+  function initBlackjackArt() {
+    if (els.blackjackLauncherArt) {
+      els.blackjackLauncherArt.innerHTML = pixelHandSvg();
+    }
+    if (els.blackjackDealerHand) {
+      els.blackjackDealerHand.innerHTML = pixelHandSvg();
     }
   }
 
@@ -1590,6 +2602,7 @@
         !state.sending &&
         !state.openingPack &&
         !state.flipping &&
+        !state.blackjackBusy &&
         data.viewer
       ) {
         const viewer = cleanUser(data.viewer);
@@ -2052,11 +3065,37 @@
       });
     }
 
+    for (const button of els.gambleTabButtons) {
+      button.addEventListener("click", () => {
+        if (state.screen === "site") {
+          setGambleTab(button.dataset.gambleTab);
+        }
+      });
+    }
     for (const key of Object.keys(PACKS)) {
       els.openPackButtons[key].addEventListener("click", () =>
         handleOpenPack(key)
       );
     }
+    els.blackjackOpenButton.addEventListener("click", openBlackjack);
+    els.blackjackLeave.addEventListener("click", () => closeBlackjack());
+    els.blackjackModal.addEventListener("click", (event) => {
+      if (event.target === els.blackjackModal) {
+        closeBlackjack();
+      }
+    });
+    els.blackjackBetForm.addEventListener("submit", handleBlackjackDeal);
+    els.blackjackBet.addEventListener("input", () => {
+      state.blackjackError = "";
+      setFormMessage(els.blackjackError, "");
+    });
+    for (const chip of els.blackjackChipButtons) {
+      chip.addEventListener("click", () =>
+        handleBlackjackChip(chip.dataset.blackjackChip)
+      );
+    }
+    els.blackjackHit.addEventListener("click", handleBlackjackHit);
+    els.blackjackStand.addEventListener("click", handleBlackjackStand);
     els.flipForm.addEventListener("submit", handleFlipSubmit);
     els.flipAmount.addEventListener("input", () => {
       setFormMessage(els.flipError, "");
@@ -2101,7 +3140,15 @@
       }
     });
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && !els.profileModal.hidden) {
+      if (event.key !== "Escape") {
+        return;
+      }
+      if (!els.blackjackModal.hidden) {
+        event.preventDefault();
+        closeBlackjack();
+        return;
+      }
+      if (!els.profileModal.hidden) {
         event.preventDefault();
         closeProfile();
       }
@@ -2122,6 +3169,7 @@
   }
 
   async function init() {
+    initBlackjackArt();
     bindEvents();
     showBoot();
 

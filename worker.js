@@ -13,6 +13,10 @@
  *   GET  /api/me                (Bearer token)
  *   POST /api/gamble/open       (Bearer token)
  *   POST /api/gamble/flip       { amount, side } (Bearer token)
+ *   GET  /api/gamble/blackjack  (Bearer token) Current active Blackjack hand.
+ *   POST /api/gamble/blackjack/start  { bet } (Bearer token)
+ *   POST /api/gamble/blackjack/hit    { handId } (Bearer token)
+ *   POST /api/gamble/blackjack/stand  { handId } (Bearer token)
  *   GET  /api/leaderboard       (Bearer token) Top 10 players by wons.
  *   GET  /api/profile?username=<name>   (Bearer token) Player balance and game stats.
  *   GET  /api/messages?after=<id>&limit=<n>   (Bearer token is optional; adds viewer balance)
@@ -192,6 +196,36 @@ function ensureSchema(db) {
         `),
         db.prepare(
           "CREATE INDEX IF NOT EXISTS idx_flip_plays_user ON flip_plays(user_id, id)"
+        ),
+        db.prepare(`
+          CREATE TABLE IF NOT EXISTS blackjack_hands (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            bet INTEGER NOT NULL,
+            deck TEXT NOT NULL,
+            player_cards TEXT NOT NULL,
+            dealer_cards TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            payout INTEGER NOT NULL DEFAULT 0,
+            settle_token TEXT,
+            created_at INTEGER NOT NULL,
+            finished_at INTEGER
+          )
+        `),
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS idx_blackjack_hands_user ON blackjack_hands(user_id, status)"
+        ),
+        db.prepare(`
+          CREATE TABLE IF NOT EXISTS blackjack_plays (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            cost INTEGER NOT NULL,
+            payout INTEGER NOT NULL,
+            created_at INTEGER NOT NULL
+          )
+        `),
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS idx_blackjack_plays_user ON blackjack_plays(user_id, id)"
         ),
       ]);
 
@@ -853,6 +887,573 @@ async function handleGambleFlip(request, env) {
   });
 }
 
+/* ---------- Blackjack ---------- */
+
+const BLACKJACK_SUITS = ["S", "H", "D", "C"];
+const BLACKJACK_RANKS = [
+  "A",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7",
+  "8",
+  "9",
+  "10",
+  "J",
+  "Q",
+  "K",
+];
+
+function secureRandomInt(max) {
+  if (!Number.isInteger(max) || max < 1) {
+    throw new Error("Bad random range.");
+  }
+  const limit = Math.floor(0x100000000 / max) * max;
+  const buffer = new Uint32Array(1);
+  let value = 0;
+  do {
+    crypto.getRandomValues(buffer);
+    value = buffer[0];
+  } while (value >= limit);
+  return value % max;
+}
+
+function shuffledBlackjackDeck() {
+  const deck = [];
+  for (const suit of BLACKJACK_SUITS) {
+    for (const rank of BLACKJACK_RANKS) {
+      deck.push(rank + suit);
+    }
+  }
+  for (let i = deck.length - 1; i > 0; i -= 1) {
+    const j = secureRandomInt(i + 1);
+    const swap = deck[i];
+    deck[i] = deck[j];
+    deck[j] = swap;
+  }
+  return deck;
+}
+
+function blackjackCardValue(card) {
+  const rank = String(card).slice(0, -1);
+  if (rank === "A") {
+    return 11;
+  }
+  if (rank === "J" || rank === "Q" || rank === "K") {
+    return 10;
+  }
+  const number = Number(rank);
+  return Number.isInteger(number) && number >= 2 && number <= 10 ? number : 0;
+}
+
+function blackjackHandValue(cards) {
+  let total = 0;
+  let aces = 0;
+  for (const card of cards) {
+    total += blackjackCardValue(card);
+    if (String(card).slice(0, -1) === "A") {
+      aces += 1;
+    }
+  }
+  while (total > 21 && aces > 0) {
+    total -= 10;
+    aces -= 1;
+  }
+  return total;
+}
+
+function readStoredCards(raw) {
+  const value = JSON.parse(String(raw));
+  if (
+    !Array.isArray(value) ||
+    value.some((card) => typeof card !== "string")
+  ) {
+    throw new Error("Stored blackjack cards are invalid.");
+  }
+  return value;
+}
+
+function blackjackHandFromRow(row) {
+  return {
+    id: Number(row.id),
+    userId: Number(row.user_id),
+    bet: Number(row.bet),
+    deck: readStoredCards(row.deck),
+    playerCards: readStoredCards(row.player_cards),
+    dealerCards: readStoredCards(row.dealer_cards),
+    status: String(row.status),
+    payout: Number(row.payout),
+    createdAt: Number(row.created_at),
+    finishedAt:
+      row.finished_at === null || row.finished_at === undefined
+        ? null
+        : Number(row.finished_at),
+  };
+}
+
+function publicBlackjackHand(hand) {
+  const active = hand.status === "active";
+  return {
+    id: hand.id,
+    bet: hand.bet,
+    status: hand.status,
+    playerCards: hand.playerCards,
+    dealerCards: active ? hand.dealerCards.slice(0, 1) : hand.dealerCards,
+    dealerHidden: active,
+    playerTotal: blackjackHandValue(hand.playerCards),
+    dealerTotal: active ? null : blackjackHandValue(hand.dealerCards),
+    payout: active ? 0 : hand.payout,
+    createdAt: hand.createdAt,
+  };
+}
+
+function blackjackHandId(value) {
+  if (typeof value === "number" && Number.isSafeInteger(value) && value > 0) {
+    return value;
+  }
+  if (typeof value === "string" && /^\d{1,15}$/.test(value)) {
+    const parsed = Number(value);
+    if (Number.isSafeInteger(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return 0;
+}
+
+function drawDealerCards(dealerCards, deck) {
+  const cards = dealerCards.slice();
+  while (blackjackHandValue(cards) < 17) {
+    const card = deck.pop();
+    if (!card) {
+      break;
+    }
+    cards.push(card);
+  }
+  return cards;
+}
+
+function blackjackOutcome(playerTotal, dealerTotal, bet) {
+  if (playerTotal > 21) {
+    return { status: "bust", payout: 0 };
+  }
+  if (dealerTotal > 21 || playerTotal > dealerTotal) {
+    return { status: "win", payout: bet * 2 };
+  }
+  if (playerTotal < dealerTotal) {
+    return { status: "lose", payout: 0 };
+  }
+  return { status: "push", payout: bet };
+}
+
+async function findActiveBlackjackRow(env, userId) {
+  return env.DB.prepare(
+    "SELECT * FROM blackjack_hands WHERE user_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1"
+  )
+    .bind(userId)
+    .first();
+}
+
+async function recordBlackjackPlay(env, userId, cost, payout, createdAt) {
+  try {
+    await env.DB.prepare(
+      "INSERT INTO blackjack_plays (user_id, cost, payout, created_at) VALUES (?, ?, ?, ?)"
+    )
+      .bind(userId, cost, payout, createdAt)
+      .run();
+  } catch (insertError) {
+    console.error("515 blackjack history insert failed", insertError);
+  }
+}
+
+async function settleBlackjackHand(env, userId, oldHand, next) {
+  const finishedAt = Date.now();
+  const token = randomHex(8);
+  const oldDeck = JSON.stringify(oldHand.deck);
+  const oldPlayer = JSON.stringify(oldHand.playerCards);
+  const newDeck = JSON.stringify(next.deck);
+  const newPlayer = JSON.stringify(next.playerCards);
+  const newDealer = JSON.stringify(next.dealerCards);
+
+  const [updateResult] = await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE blackjack_hands SET deck = ?, player_cards = ?, dealer_cards = ?, status = ?, payout = ?, settle_token = ?, finished_at = ? WHERE id = ? AND user_id = ? AND status = 'active' AND deck = ? AND player_cards = ?"
+    ).bind(
+      newDeck,
+      newPlayer,
+      newDealer,
+      next.status,
+      next.payout,
+      token,
+      finishedAt,
+      oldHand.id,
+      userId,
+      oldDeck,
+      oldPlayer
+    ),
+    env.DB.prepare(
+      "UPDATE users SET balance = balance + ? WHERE id = ? AND EXISTS (SELECT 1 FROM blackjack_hands WHERE id = ? AND settle_token = ? AND status = ?)"
+    ).bind(next.payout, userId, oldHand.id, token, next.status),
+  ]);
+
+  const changed =
+    Number(updateResult && updateResult.meta && updateResult.meta.changes) || 0;
+  if (changed !== 1) {
+    return null;
+  }
+
+  const balanceRow = await env.DB.prepare(
+    "SELECT balance FROM users WHERE id = ?"
+  )
+    .bind(userId)
+    .first();
+  if (!balanceRow || !Number.isFinite(Number(balanceRow.balance))) {
+    throw new Error("The blackjack payout did not return a balance.");
+  }
+
+  await recordBlackjackPlay(
+    env,
+    userId,
+    oldHand.bet,
+    next.payout,
+    finishedAt
+  );
+
+  return {
+    hand: {
+      ...oldHand,
+      deck: next.deck,
+      playerCards: next.playerCards,
+      dealerCards: next.dealerCards,
+      status: next.status,
+      payout: next.payout,
+      finishedAt,
+    },
+    balance: Number(balanceRow.balance),
+  };
+}
+
+async function handleBlackjackGet(request, env) {
+  if (request.method !== "GET") {
+    return fail(405, "Method not allowed.", { allow: "GET, OPTIONS" });
+  }
+  const user = await getSessionUser(request, env);
+  if (!user) {
+    return fail(401, "Log in to continue.");
+  }
+  const activeRow = await findActiveBlackjackRow(env, user.id);
+  return json({
+    hand: activeRow
+      ? publicBlackjackHand(blackjackHandFromRow(activeRow))
+      : null,
+    balance: user.balance,
+  });
+}
+
+async function handleBlackjackStart(request, env) {
+  if (request.method !== "POST") {
+    return fail(405, "Method not allowed.", { allow: "POST, OPTIONS" });
+  }
+  const user = await getSessionUser(request, env);
+  if (!user) {
+    return fail(401, "Log in to continue.");
+  }
+
+  const { payload, error } = await readJson(request);
+  if (error) {
+    return error;
+  }
+
+  const activeRow = await findActiveBlackjackRow(env, user.id);
+  if (activeRow) {
+    return json({
+      hand: publicBlackjackHand(blackjackHandFromRow(activeRow)),
+      balance: user.balance,
+    });
+  }
+
+  const betInput =
+    typeof payload.bet === "number" ? String(payload.bet) : payload.bet;
+  const bet = parseWonAmount(betInput);
+  if (bet === null) {
+    return fail(400, "Use a whole number of wons above 0, like 100.");
+  }
+  if (user.balance < bet) {
+    return fail(
+      400,
+      `Not enough wons. You have ${formatWonText(user.balance)}.`
+    );
+  }
+
+  const debit = await env.DB.prepare(
+    "UPDATE users SET balance = balance - ? WHERE id = ? AND balance >= ? RETURNING balance"
+  )
+    .bind(bet, user.id, bet)
+    .all();
+  const debitRow =
+    debit && Array.isArray(debit.results) ? debit.results[0] : null;
+  if (!debitRow) {
+    return fail(
+      400,
+      `Not enough wons. You have ${formatWonText(user.balance)}.`
+    );
+  }
+  let balance = Number(debitRow.balance);
+
+  const deck = shuffledBlackjackDeck();
+  const firstPlayer = deck.pop();
+  const firstDealer = deck.pop();
+  const secondPlayer = deck.pop();
+  const secondDealer = deck.pop();
+  const playerCards = [firstPlayer, secondPlayer];
+  const dealerCards = [firstDealer, secondDealer];
+  const playerBlackjack = blackjackHandValue(playerCards) === 21;
+  const dealerBlackjack = blackjackHandValue(dealerCards) === 21;
+
+  const now = Date.now();
+  let status = "active";
+  let payout = 0;
+  let finishedAt = null;
+  if (playerBlackjack || dealerBlackjack) {
+    finishedAt = now;
+    if (playerBlackjack && dealerBlackjack) {
+      status = "push";
+      payout = bet;
+    } else if (playerBlackjack) {
+      status = "player_blackjack";
+      payout = bet + Math.floor((bet * 3) / 2);
+    } else {
+      status = "dealer_blackjack";
+      payout = 0;
+    }
+  }
+  const settleToken = finishedAt ? randomHex(8) : null;
+
+  let inserted;
+  try {
+    inserted = await env.DB.prepare(
+      "INSERT INTO blackjack_hands (user_id, bet, deck, player_cards, dealer_cards, status, payout, settle_token, created_at, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+      .bind(
+        user.id,
+        bet,
+        JSON.stringify(deck),
+        JSON.stringify(playerCards),
+        JSON.stringify(dealerCards),
+        status,
+        payout,
+        settleToken,
+        now,
+        finishedAt
+      )
+      .run();
+  } catch (insertError) {
+    await env.DB.prepare("UPDATE users SET balance = balance + ? WHERE id = ?")
+      .bind(bet, user.id)
+      .run()
+      .catch(() => {});
+    throw insertError;
+  }
+
+  const id = Number(inserted && inserted.meta && inserted.meta.last_row_id);
+  if (!Number.isInteger(id) || id < 1) {
+    await env.DB.prepare("UPDATE users SET balance = balance + ? WHERE id = ?")
+      .bind(bet, user.id)
+      .run()
+      .catch(() => {});
+    throw new Error("The blackjack hand insert did not return a row id.");
+  }
+
+  const hand = {
+    id,
+    userId: user.id,
+    bet,
+    deck,
+    playerCards,
+    dealerCards,
+    status,
+    payout,
+    createdAt: now,
+    finishedAt,
+  };
+
+  if (status !== "active") {
+    const credit = await env.DB.prepare(
+      "UPDATE users SET balance = balance + ? WHERE id = ? AND EXISTS (SELECT 1 FROM blackjack_hands WHERE id = ? AND settle_token = ? AND status = ?) RETURNING balance"
+    )
+      .bind(payout, user.id, id, settleToken, status)
+      .all();
+    const creditRow =
+      credit && Array.isArray(credit.results) ? credit.results[0] : null;
+    if (!creditRow) {
+      throw new Error("The blackjack payout did not return a balance.");
+    }
+    balance = Number(creditRow.balance);
+    await recordBlackjackPlay(env, user.id, bet, payout, now);
+  }
+
+  return json({ hand: publicBlackjackHand(hand), balance });
+}
+
+async function handleBlackjackHit(request, env) {
+  if (request.method !== "POST") {
+    return fail(405, "Method not allowed.", { allow: "POST, OPTIONS" });
+  }
+  const user = await getSessionUser(request, env);
+  if (!user) {
+    return fail(401, "Log in to continue.");
+  }
+
+  const { payload, error } = await readJson(request);
+  if (error) {
+    return error;
+  }
+  const handId = blackjackHandId(payload.handId);
+  if (!handId) {
+    return fail(400, "Send a valid blackjack hand.");
+  }
+
+  const row = await env.DB.prepare(
+    "SELECT * FROM blackjack_hands WHERE id = ? AND user_id = ?"
+  )
+    .bind(handId, user.id)
+    .first();
+  if (!row) {
+    return fail(404, "That blackjack hand was not found.");
+  }
+  const hand = blackjackHandFromRow(row);
+  if (hand.status !== "active") {
+    return fail(409, "That blackjack hand is already over.");
+  }
+
+  const deck = hand.deck.slice();
+  const card = deck.pop();
+  if (!card) {
+    throw new Error("The blackjack deck is empty.");
+  }
+  const playerCards = hand.playerCards.concat(card);
+  const playerTotal = blackjackHandValue(playerCards);
+
+  if (playerTotal > 21) {
+    const settled = await settleBlackjackHand(env, user.id, hand, {
+      deck,
+      playerCards,
+      dealerCards: hand.dealerCards,
+      status: "bust",
+      payout: 0,
+    });
+    if (!settled) {
+      return fail(409, "That blackjack hand changed. Try again.");
+    }
+    return json({
+      hand: publicBlackjackHand(settled.hand),
+      balance: settled.balance,
+    });
+  }
+
+  if (playerTotal === 21) {
+    const dealerDeck = deck.slice();
+    const dealerCards = drawDealerCards(hand.dealerCards, dealerDeck);
+    const outcome = blackjackOutcome(
+      playerTotal,
+      blackjackHandValue(dealerCards),
+      hand.bet
+    );
+    const settled = await settleBlackjackHand(env, user.id, hand, {
+      deck: dealerDeck,
+      playerCards,
+      dealerCards,
+      status: outcome.status,
+      payout: outcome.payout,
+    });
+    if (!settled) {
+      return fail(409, "That blackjack hand changed. Try again.");
+    }
+    return json({
+      hand: publicBlackjackHand(settled.hand),
+      balance: settled.balance,
+    });
+  }
+
+  const result = await env.DB.prepare(
+    "UPDATE blackjack_hands SET deck = ?, player_cards = ? WHERE id = ? AND user_id = ? AND status = 'active' AND deck = ? AND player_cards = ?"
+  )
+    .bind(
+      JSON.stringify(deck),
+      JSON.stringify(playerCards),
+      hand.id,
+      user.id,
+      JSON.stringify(hand.deck),
+      JSON.stringify(hand.playerCards)
+    )
+    .run();
+  const changes = Number(result && result.meta && result.meta.changes) || 0;
+  if (changes !== 1) {
+    return fail(409, "That blackjack hand changed. Try again.");
+  }
+
+  return json({
+    hand: publicBlackjackHand({ ...hand, deck, playerCards }),
+    balance: user.balance,
+  });
+}
+
+async function handleBlackjackStand(request, env) {
+  if (request.method !== "POST") {
+    return fail(405, "Method not allowed.", { allow: "POST, OPTIONS" });
+  }
+  const user = await getSessionUser(request, env);
+  if (!user) {
+    return fail(401, "Log in to continue.");
+  }
+
+  const { payload, error } = await readJson(request);
+  if (error) {
+    return error;
+  }
+  const handId = blackjackHandId(payload.handId);
+  if (!handId) {
+    return fail(400, "Send a valid blackjack hand.");
+  }
+
+  const row = await env.DB.prepare(
+    "SELECT * FROM blackjack_hands WHERE id = ? AND user_id = ?"
+  )
+    .bind(handId, user.id)
+    .first();
+  if (!row) {
+    return fail(404, "That blackjack hand was not found.");
+  }
+  const hand = blackjackHandFromRow(row);
+  if (hand.status !== "active") {
+    return fail(409, "That blackjack hand is already over.");
+  }
+
+  const deck = hand.deck.slice();
+  const dealerCards = drawDealerCards(hand.dealerCards, deck);
+  const playerTotal = blackjackHandValue(hand.playerCards);
+  const outcome = blackjackOutcome(
+    playerTotal,
+    blackjackHandValue(dealerCards),
+    hand.bet
+  );
+  const settled = await settleBlackjackHand(env, user.id, hand, {
+    deck,
+    playerCards: hand.playerCards,
+    dealerCards,
+    status: outcome.status,
+    payout: outcome.payout,
+  });
+  if (!settled) {
+    return fail(409, "That blackjack hand changed. Try again.");
+  }
+  return json({
+    hand: publicBlackjackHand(settled.hand),
+    balance: settled.balance,
+  });
+}
+
 async function handleLeaderboard(request, env) {
   if (request.method !== "GET") {
     return fail(405, "Method not allowed.", { allow: "GET, OPTIONS" });
@@ -900,9 +1501,11 @@ async function handleProfile(request, url, env) {
        SELECT cost, payout FROM pack_opens WHERE user_id = ?
        UNION ALL
        SELECT cost, payout FROM flip_plays WHERE user_id = ?
+       UNION ALL
+       SELECT cost, payout FROM blackjack_plays WHERE user_id = ?
      )`
   )
-    .bind(target.id, target.id)
+    .bind(target.id, target.id, target.id)
     .first();
 
   const made = Math.max(0, Math.round(Number(stats && stats.made) || 0));
@@ -1477,6 +2080,18 @@ async function handleApi(request, env) {
   }
   if (pathname === "/api/gamble/flip") {
     return handleGambleFlip(request, env);
+  }
+  if (pathname === "/api/gamble/blackjack") {
+    return handleBlackjackGet(request, env);
+  }
+  if (pathname === "/api/gamble/blackjack/start") {
+    return handleBlackjackStart(request, env);
+  }
+  if (pathname === "/api/gamble/blackjack/hit") {
+    return handleBlackjackHit(request, env);
+  }
+  if (pathname === "/api/gamble/blackjack/stand") {
+    return handleBlackjackStand(request, env);
   }
   if (pathname === "/api/leaderboard") {
     return handleLeaderboard(request, env);
