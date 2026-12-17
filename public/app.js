@@ -30,10 +30,13 @@
   const POLL_MS = 1200;
   const RETRY_MS = 2500;
   const REQUEST_TIMEOUT_MS = 9000;
+  const STOCK_POLL_MS = 5000;
+  const STOCK_MAX_SHARES = 1000000;
+  const SVG_NS = "http://www.w3.org/2000/svg";
 
   const TOKEN_KEY = "site515.token";
   const CLIENT_KEY = "site515.clientId";
-  const TABS = ["chat", "about", "gamble", "leaderboards"];
+  const TABS = ["chat", "about", "gamble", "stocks", "leaderboards"];
   const GAMBLE_TABS = ["games", "packs"];
   const EVENT_KINDS = new Set(["gift", "grant", "set", "take", "reset"]);
   const REPLY_TITLES = { help: "COMMANDS", users: "ACCOUNTS", owner: "OWNER" };
@@ -110,6 +113,7 @@
       chat: byId("tab-chat"),
       about: byId("tab-about"),
       gamble: byId("tab-gamble"),
+      stocks: byId("tab-stocks"),
       leaderboards: byId("tab-leaderboards"),
     },
     livePill: byId("live-pill"),
@@ -184,6 +188,44 @@
     blackjackHit: byId("blackjack-hit"),
     blackjackStand: byId("blackjack-stand"),
     blackjackError: byId("blackjack-error"),
+    stockBalance: byId("stock-balance"),
+    stockList: byId("stock-list"),
+    stockError: byId("stock-error"),
+    stockUpdated: byId("stock-updated"),
+    stockTicker: byId("stock-ticker"),
+    stockName: byId("stock-name"),
+    stockBlurb: byId("stock-blurb"),
+    stockPrice: byId("stock-price"),
+    stockChange: byId("stock-change"),
+    stockChart: byId("stock-chart"),
+    stockHigh: byId("stock-high"),
+    stockLow: byId("stock-low"),
+    stockPrev: byId("stock-prev"),
+    stockOwned: byId("stock-owned"),
+    stockTradeForm: byId("stock-trade-form"),
+    stockShares: byId("stock-shares"),
+    stockBuyButton: byId("stock-buy-button"),
+    stockSellButton: byId("stock-sell-button"),
+    stockChipButtons: Array.from(
+      document.querySelectorAll("[data-stock-qty]")
+    ),
+    stockEstimate: byId("stock-estimate"),
+    stockTradeError: byId("stock-trade-error"),
+    stockTradeResult: byId("stock-trade-result"),
+    stockPositionEmpty: byId("stock-position-empty"),
+    stockPosition: byId("stock-position"),
+    stockPosShares: byId("stock-pos-shares"),
+    stockPosAvg: byId("stock-pos-avg"),
+    stockPosValue: byId("stock-pos-value"),
+    stockPosProfit: byId("stock-pos-profit"),
+    stockTotalValue: byId("stock-total-value"),
+    stockTotalCost: byId("stock-total-cost"),
+    stockTotalProfit: byId("stock-total-profit"),
+    stockTotalNet: byId("stock-total-net"),
+    stockHoldingsBody: byId("stock-holdings-body"),
+    stockHoldingsEmpty: byId("stock-holdings-empty"),
+    stockTrades: byId("stock-trades"),
+    stockTradesEmpty: byId("stock-trades-empty"),
     leaderboardRefresh: byId("leaderboard-refresh"),
     leaderboardBody: byId("leaderboard-body"),
     leaderboardEmpty: byId("leaderboard-empty"),
@@ -282,6 +324,22 @@
     openingPack: false,
     flipping: false,
     gambleTab: "games",
+    stocks: [],
+    stockHoldings: [],
+    stockTrades: [],
+    stockTotals: {
+      holdingsValue: 0,
+      holdingsCost: 0,
+      holdingsProfit: 0,
+      netWorth: 0,
+    },
+    stocksLoaded: false,
+    stocksLoading: false,
+    stocksBusy: "",
+    stockError: "",
+    selectedStock: "515",
+    stockLoadId: 0,
+    stockTimer: 0,
     blackjackOpen: false,
     blackjackHand: null,
     blackjackLoading: false,
@@ -422,6 +480,214 @@
       losses: value.losses,
       winRate,
       lossRate,
+    };
+  }
+
+  function normalizeStockTrade(value) {
+    if (!value || typeof value !== "object") {
+      return null;
+    }
+    const id = Number(value.id);
+    const symbol = typeof value.symbol === "string" ? value.symbol : "";
+    const name =
+      typeof value.name === "string" && value.name.length > 0
+        ? value.name
+        : symbol;
+    const side = value.side;
+    const shares = Number(value.shares);
+    const price = Number(value.price);
+    const total = Number(value.total);
+    const profit = Number(value.profit);
+    const createdAt = Number(value.createdAt);
+    if (
+      !Number.isInteger(id) ||
+      id < 0 ||
+      !/^[A-Z0-9]{1,10}$/.test(symbol) ||
+      name.length > 40 ||
+      (side !== "buy" && side !== "sell") ||
+      !Number.isInteger(shares) ||
+      shares < 1 ||
+      !Number.isInteger(price) ||
+      price < 1 ||
+      !Number.isInteger(total) ||
+      total < 0 ||
+      !Number.isInteger(profit) ||
+      !Number.isFinite(createdAt) ||
+      createdAt <= 0
+    ) {
+      return null;
+    }
+    return { id, symbol, name, side, shares, price, total, profit, createdAt };
+  }
+
+  function normalizeStockSnapshot(value) {
+    if (!value || typeof value !== "object") {
+      return null;
+    }
+    if (!Number.isInteger(value.balance) || value.balance < 0) {
+      return null;
+    }
+    if (!Array.isArray(value.stocks) || value.stocks.length < 1) {
+      return null;
+    }
+    const stocks = [];
+    for (const raw of value.stocks) {
+      if (!raw || typeof raw !== "object") {
+        return null;
+      }
+      const symbol = typeof raw.symbol === "string" ? raw.symbol : "";
+      const name = typeof raw.name === "string" ? raw.name : "";
+      const ticker =
+        typeof raw.ticker === "string" && raw.ticker
+          ? raw.ticker
+          : symbol;
+      if (
+        !/^[A-Z0-9]{1,10}$/.test(symbol) ||
+        name.length < 1 ||
+        name.length > 40 ||
+        ticker.length > 10
+      ) {
+        return null;
+      }
+      const price = Number(raw.price);
+      const prevClose = Number(raw.prevClose);
+      const change = Number(raw.change);
+      const high = Number(raw.high);
+      const low = Number(raw.low);
+      const changePercent = Number(raw.changePercent);
+      const updatedAt = Number(raw.updatedAt);
+      if (
+        !Number.isInteger(price) ||
+        price < 1 ||
+        !Number.isInteger(prevClose) ||
+        prevClose < 1 ||
+        !Number.isInteger(change) ||
+        !Number.isInteger(high) ||
+        high < 1 ||
+        !Number.isInteger(low) ||
+        low < 1 ||
+        !Number.isFinite(changePercent) ||
+        !Number.isFinite(updatedAt) ||
+        !Array.isArray(raw.history) ||
+        raw.history.length < 1 ||
+        raw.history.length > 130 ||
+        !raw.history.every(
+          (item) => Number.isInteger(item) && item >= 1
+        )
+      ) {
+        return null;
+      }
+      stocks.push({
+        symbol,
+        ticker,
+        name,
+        blurb:
+          typeof raw.blurb === "string" ? raw.blurb.slice(0, 160) : "",
+        price,
+        prevClose,
+        change,
+        changePercent,
+        history: raw.history.slice(),
+        high,
+        low,
+        updatedAt,
+      });
+    }
+    const symbols = new Set(stocks.map((stock) => stock.symbol));
+    if (symbols.size !== stocks.length) {
+      return null;
+    }
+
+    if (!Array.isArray(value.holdings) || !Array.isArray(value.trades)) {
+      return null;
+    }
+    const holdings = [];
+    for (const raw of value.holdings) {
+      if (!raw || typeof raw !== "object") {
+        return null;
+      }
+      const symbol = typeof raw.symbol === "string" ? raw.symbol : "";
+      const shares = Number(raw.shares);
+      const avgCost = Number(raw.avgCost);
+      const costWons = Number(raw.costWons);
+      const valueWons = Number(raw.valueWons);
+      const profitWons = Number(raw.profitWons);
+      const profitPercent = Number(raw.profitPercent);
+      if (
+        !symbols.has(symbol) ||
+        !Number.isInteger(shares) ||
+        shares < 1 ||
+        !Number.isInteger(avgCost) ||
+        avgCost < 0 ||
+        !Number.isInteger(costWons) ||
+        costWons < 0 ||
+        !Number.isInteger(valueWons) ||
+        valueWons < 0 ||
+        !Number.isInteger(profitWons) ||
+        !Number.isFinite(profitPercent)
+      ) {
+        return null;
+      }
+      const stock = stocks.find((item) => item.symbol === symbol);
+      holdings.push({
+        symbol,
+        ticker: stock.ticker,
+        name: stock.name,
+        shares,
+        avgCost,
+        costWons,
+        valueWons,
+        profitWons,
+        profitPercent,
+      });
+    }
+
+    const trades = [];
+    for (const raw of value.trades) {
+      const trade = normalizeStockTrade(raw);
+      if (!trade || !symbols.has(trade.symbol)) {
+        return null;
+      }
+      trades.push(trade);
+    }
+
+    const totals = value.totals;
+    if (!totals || typeof totals !== "object") {
+      return null;
+    }
+    const holdingsValue = Number(totals.holdingsValue);
+    const holdingsCost = Number(totals.holdingsCost);
+    const holdingsProfit = Number(totals.holdingsProfit);
+    const netWorth = Number(totals.netWorth);
+    if (
+      !Number.isInteger(holdingsValue) ||
+      holdingsValue < 0 ||
+      !Number.isInteger(holdingsCost) ||
+      holdingsCost < 0 ||
+      !Number.isInteger(holdingsProfit) ||
+      !Number.isInteger(netWorth) ||
+      netWorth < 0
+    ) {
+      return null;
+    }
+    const trade = value.trade
+      ? normalizeStockTrade(value.trade)
+      : null;
+    if (value.trade && !trade) {
+      return null;
+    }
+    const tickMs = Number(value.tickMs);
+    const serverTime = Number(value.serverTime);
+    return {
+      balance: value.balance,
+      stocks,
+      holdings,
+      trades,
+      totals: { holdingsValue, holdingsCost, holdingsProfit, netWorth },
+      tickMs: Number.isFinite(tickMs) && tickMs > 0 ? tickMs : STOCK_POLL_MS,
+      serverTime:
+        Number.isFinite(serverTime) && serverTime > 0 ? serverTime : Date.now(),
+      trade,
     };
   }
 
@@ -966,9 +1232,13 @@
     els.flipBalance.textContent = formatWon(balance);
     els.blackjackLauncherBalance.textContent = formatWon(balance);
     els.blackjackBalance.textContent = formatWon(balance);
+    els.stockBalance.textContent = formatWon(balance);
     renderGambleButton();
     renderFlipButton();
     renderBlackjackLauncher();
+    if (state.stocks.length > 0) {
+      updateStockTradeControls();
+    }
   }
 
   function enterSite(data) {
@@ -1031,6 +1301,16 @@
     }
     if (tab === "leaderboards" && state.screen === "site") {
       loadLeaderboard();
+    }
+    if (tab === "stocks" && state.screen === "site") {
+      renderStocks();
+      if (state.stocksLoaded) {
+        loadStocks({ silent: true });
+      } else {
+        loadStocks();
+      }
+    } else {
+      cancelStockPoll();
     }
   }
 
@@ -1106,6 +1386,7 @@
     setFormMessage(els.leaderboardError, "");
     els.leaderboardRefresh.disabled = false;
     closeProfile({ restoreFocus: false });
+    resetStocksState();
   }
 
   /* ---------- Gamble ---------- */
@@ -2245,6 +2526,840 @@
     }
   }
 
+  /* ---------- Stocks ---------- */
+
+  function formatSignedWon(value) {
+    const number = Math.round(Number(value) || 0);
+    if (number > 0) {
+      return `+${formatWon(number)}`;
+    }
+    if (number < 0) {
+      return `-${formatWon(-number)}`;
+    }
+    return formatWon(0);
+  }
+
+  function stockTone(change) {
+    if (change > 0) {
+      return "is-up";
+    }
+    if (change < 0) {
+      return "is-down";
+    }
+    return "is-flat";
+  }
+
+  function formatStockChange(stock, withWons) {
+    const change = Number(stock.change) || 0;
+    const percent = Number(stock.changePercent) || 0;
+    const sign = change > 0 ? "+" : change < 0 ? "-" : "";
+    const pctText = `${sign}${Math.abs(percent).toFixed(2)}%`;
+    if (!withWons) {
+      return pctText;
+    }
+    if (change === 0) {
+      return `₩0 (${pctText})`;
+    }
+    return `${sign}${formatWon(Math.abs(change))} (${pctText})`;
+  }
+
+  function parseStockSharesClient(raw) {
+    const compact = String(raw || "").replace(/,/g, "").trim();
+    if (!/^\d{1,9}$/.test(compact)) {
+      return null;
+    }
+    const shares = Number(compact);
+    if (
+      !Number.isInteger(shares) ||
+      shares < 1 ||
+      shares > STOCK_MAX_SHARES
+    ) {
+      return null;
+    }
+    return shares;
+  }
+
+  function svgNode(tag, attrs) {
+    const node = document.createElementNS(SVG_NS, tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      node.setAttribute(key, String(value));
+    }
+    return node;
+  }
+
+  function buildStockSparkline(stock) {
+    const width = 68;
+    const height = 20;
+    const pad = 2;
+    const values =
+      stock.history.length > 0 ? stock.history.slice() : [stock.price];
+    if (values.length === 1) {
+      values.push(values[0]);
+    }
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const span = max - min || 1;
+    const points = values.map((price, index) => {
+      const x = pad + (index / (values.length - 1)) * (width - pad * 2);
+      const y = height - pad - ((price - min) / span) * (height - pad * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    });
+    const svg = svgNode("svg", {
+      viewBox: `0 0 ${width} ${height}`,
+      preserveAspectRatio: "none",
+      "aria-hidden": "true",
+      focusable: "false",
+      "shape-rendering": "crispEdges",
+    });
+    svg.append(
+      svgNode("polyline", {
+        points: points.join(" "),
+        fill: "none",
+        stroke: stock.change >= 0 ? "#7dff7d" : "#ff7f7f",
+        "stroke-width": "1.5",
+        "vector-effect": "non-scaling-stroke",
+      })
+    );
+    return svg;
+  }
+
+  function renderStockChart(stock) {
+    els.stockChart.replaceChildren();
+    if (!stock) {
+      els.stockChart.removeAttribute("aria-label");
+      return;
+    }
+    const values =
+      stock.history.length > 0 ? stock.history.slice() : [stock.price];
+    if (values.length === 1) {
+      values.push(values[0]);
+    }
+    const width = 600;
+    const height = 200;
+    const padL = 8;
+    const padR = 74;
+    const padT = 12;
+    const padB = 18;
+    const rawMin = Math.min(...values, stock.prevClose);
+    const rawMax = Math.max(...values, stock.prevClose);
+    const padding = Math.max(1, (rawMax - rawMin) * 0.08);
+    const min = Math.max(0, rawMin - padding);
+    const max = rawMax + padding;
+    const span = max - min || 1;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+    const xFor = (index) => padL + (index / (values.length - 1)) * plotW;
+    const yFor = (price) => padT + ((max - price) / span) * plotH;
+    const color = stock.change >= 0 ? "#7dff7d" : "#ff7f7f";
+    const svg = svgNode("svg", {
+      viewBox: `0 0 ${width} ${height}`,
+      preserveAspectRatio: "none",
+      "aria-hidden": "true",
+      focusable: "false",
+      "shape-rendering": "crispEdges",
+    });
+    for (let i = 0; i <= 3; i += 1) {
+      const y = padT + (i / 3) * plotH;
+      svg.append(
+        svgNode("line", {
+          x1: padL,
+          x2: width - padR,
+          y1: y,
+          y2: y,
+          stroke: "#1b2a1b",
+          "stroke-width": "1",
+          "stroke-dasharray": "2 5",
+        })
+      );
+    }
+    for (let i = 0; i <= 4; i += 1) {
+      const x = padL + (i / 4) * plotW;
+      svg.append(
+        svgNode("line", {
+          x1: x,
+          x2: x,
+          y1: padT,
+          y2: padT + plotH,
+          stroke: "#142014",
+          "stroke-width": "1",
+          "stroke-dasharray": "2 6",
+        })
+      );
+    }
+    const prevY = yFor(stock.prevClose);
+    if (prevY >= padT && prevY <= padT + plotH) {
+      svg.append(
+        svgNode("line", {
+          x1: padL,
+          x2: width - padR,
+          y1: prevY,
+          y2: prevY,
+          stroke: "#8c8c8c",
+          "stroke-width": "1",
+          "stroke-dasharray": "5 4",
+          "vector-effect": "non-scaling-stroke",
+        })
+      );
+    }
+    const points = values.map(
+      (price, index) => `${xFor(index).toFixed(1)},${yFor(price).toFixed(1)}`
+    );
+    const baseline = padT + plotH;
+    const areaPoints = `${xFor(0).toFixed(1)},${baseline.toFixed(1)} ${points.join(" ")} ${xFor(values.length - 1).toFixed(1)},${baseline.toFixed(1)}`;
+    svg.append(
+      svgNode("polygon", {
+        points: areaPoints,
+        fill: color,
+        "fill-opacity": "0.13",
+        stroke: "none",
+      })
+    );
+    svg.append(
+      svgNode("polyline", {
+        points: points.join(" "),
+        fill: "none",
+        stroke: color,
+        "stroke-width": "2",
+        "stroke-linejoin": "miter",
+        "stroke-linecap": "square",
+        "vector-effect": "non-scaling-stroke",
+      })
+    );
+    const lastY = yFor(stock.price);
+    svg.append(
+      svgNode("rect", {
+        x: xFor(values.length - 1) - 3,
+        y: lastY - 3,
+        width: 6,
+        height: 6,
+        fill: color,
+        stroke: "#050905",
+        "stroke-width": "2",
+        "vector-effect": "non-scaling-stroke",
+      })
+    );
+    els.stockChart.append(svg);
+    const labels = document.createElement("div");
+    labels.className = "stock-chart-labels";
+    labels.setAttribute("aria-hidden", "true");
+    const labelValues = [rawMax, Math.round((rawMin + rawMax) / 2), rawMin];
+    for (const value of labelValues) {
+      const span = document.createElement("span");
+      span.textContent = formatWon(value);
+      labels.append(span);
+    }
+    els.stockChart.append(labels);
+    els.stockChart.setAttribute(
+      "aria-label",
+      `${stock.name} price chart. High ${formatWon(stock.high)}, low ${formatWon(stock.low)}, now ${formatWon(stock.price)}.`
+    );
+  }
+
+  function renderStockList() {
+    const focused =
+      document.activeElement instanceof Element
+        ? document.activeElement.closest("[data-stock-symbol]")
+        : null;
+    const focusedSymbol = focused ? focused.dataset.stockSymbol : "";
+    els.stockList.replaceChildren();
+    if (!state.stocks.length) {
+      const placeholder = document.createElement("p");
+      placeholder.className = "stock-empty";
+      placeholder.textContent = state.stockLoading
+        ? "Loading market..."
+        : state.stockError || "No stocks to show yet.";
+      els.stockList.append(placeholder);
+      return;
+    }
+    for (const stock of state.stocks) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "stock-card";
+      button.dataset.stockSymbol = stock.symbol;
+      button.setAttribute(
+        "aria-pressed",
+        String(stock.symbol === state.selectedStock)
+      );
+      button.setAttribute(
+        "aria-label",
+        `${stock.name}, ${formatWon(stock.price)}, ${formatStockChange(stock, false)}`
+      );
+      const badge = document.createElement("span");
+      badge.className = "stock-card-badge";
+      badge.textContent = stock.ticker || stock.symbol;
+      const info = document.createElement("span");
+      info.className = "stock-card-info";
+      const name = document.createElement("span");
+      name.className = "stock-card-name";
+      name.textContent = stock.name;
+      info.append(name);
+      const spark = document.createElement("span");
+      spark.className = "stock-card-spark";
+      spark.setAttribute("aria-hidden", "true");
+      spark.append(buildStockSparkline(stock));
+      const quote = document.createElement("span");
+      quote.className = "stock-card-quote";
+      const price = document.createElement("b");
+      price.className = "stock-card-price";
+      price.textContent = formatWon(stock.price);
+      const change = document.createElement("span");
+      change.className = `stock-card-change ${stockTone(stock.change)}`;
+      change.textContent = formatStockChange(stock, false);
+      quote.append(price, change);
+      button.append(badge, info, spark, quote);
+      els.stockList.append(button);
+    }
+    if (focusedSymbol) {
+      const next = els.stockList.querySelector(
+        `[data-stock-symbol="${focusedSymbol}"]`
+      );
+      if (next) {
+        next.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  function renderStockDetail(stock) {
+    if (!stock) {
+      els.stockTicker.textContent = "—";
+      els.stockName.textContent = state.stockLoading
+        ? "Loading..."
+        : state.stockError
+          ? "Market unavailable"
+          : "Market";
+      els.stockBlurb.textContent =
+        state.stockError ||
+        (state.stockLoading
+          ? "Getting the market."
+          : "Pick a stock to see prices.");
+      els.stockPrice.textContent = formatWon(0);
+      els.stockChange.className = "stock-big-change is-flat";
+      els.stockChange.textContent = "0.00%";
+      els.stockHigh.textContent = "—";
+      els.stockLow.textContent = "—";
+      els.stockPrev.textContent = "—";
+      els.stockOwned.textContent = "0 shares";
+      els.stockPosition.hidden = true;
+      els.stockPositionEmpty.hidden = false;
+      renderStockChart(null);
+      return;
+    }
+    els.stockTicker.textContent = stock.ticker || stock.symbol;
+    els.stockName.textContent = stock.name;
+    els.stockBlurb.textContent = stock.blurb || "Simulated stock.";
+    els.stockPrice.textContent = formatWon(stock.price);
+    els.stockChange.className = `stock-big-change ${stockTone(stock.change)}`;
+    els.stockChange.textContent = formatStockChange(stock, true);
+    els.stockHigh.textContent = formatWon(stock.high);
+    els.stockLow.textContent = formatWon(stock.low);
+    els.stockPrev.textContent = formatWon(stock.prevClose);
+    const holding =
+      state.stockHoldings.find((item) => item.symbol === stock.symbol) ||
+      null;
+    els.stockOwned.textContent = holding
+      ? `${holding.shares.toLocaleString("en-US")} share${holding.shares === 1 ? "" : "s"}`
+      : "0 shares";
+    if (holding) {
+      els.stockPosShares.textContent = holding.shares.toLocaleString("en-US");
+      els.stockPosAvg.textContent = formatWon(holding.avgCost);
+      els.stockPosValue.textContent = formatWon(holding.valueWons);
+      els.stockPosProfit.className = stockTone(holding.profitWons);
+      els.stockPosProfit.textContent =
+        holding.profitWons === 0
+          ? "₩0 (0.00%)"
+          : `${formatSignedWon(holding.profitWons)} (${holding.profitWons > 0 ? "+" : "-"}${Math.abs(holding.profitPercent).toFixed(2)}%)`;
+      els.stockPosition.hidden = false;
+      els.stockPositionEmpty.hidden = true;
+    } else {
+      els.stockPosition.hidden = true;
+      els.stockPositionEmpty.hidden = false;
+    }
+    renderStockChart(stock);
+  }
+
+  function renderStockHoldings() {
+    const totals = state.stockTotals;
+    els.stockTotalValue.textContent = formatWon(totals.holdingsValue);
+    els.stockTotalCost.textContent = formatWon(totals.holdingsCost);
+    els.stockTotalProfit.className = stockTone(totals.holdingsProfit);
+    els.stockTotalProfit.textContent = formatSignedWon(totals.holdingsProfit);
+    els.stockTotalNet.textContent = formatWon(totals.netWorth);
+    els.stockHoldingsBody.replaceChildren();
+    const table = els.stockHoldingsBody.closest("table");
+    if (table) {
+      table.hidden = state.stockHoldings.length === 0;
+    }
+    els.stockHoldingsEmpty.hidden = state.stockHoldings.length > 0;
+    for (const holding of state.stockHoldings) {
+      const row = document.createElement("tr");
+      const stockCell = document.createElement("td");
+      const name = document.createElement("span");
+      name.className = "stock-table-name";
+      name.textContent = holding.name;
+      const ticker = document.createElement("span");
+      ticker.className = "stock-table-ticker";
+      ticker.textContent = holding.ticker || holding.symbol;
+      stockCell.append(name, ticker);
+      const sharesCell = document.createElement("td");
+      sharesCell.textContent = holding.shares.toLocaleString("en-US");
+      const avgCell = document.createElement("td");
+      avgCell.textContent = formatWon(holding.avgCost);
+      const valueCell = document.createElement("td");
+      valueCell.textContent = formatWon(holding.valueWons);
+      const profitCell = document.createElement("td");
+      profitCell.className = stockTone(holding.profitWons);
+      profitCell.textContent = formatSignedWon(holding.profitWons);
+      row.append(stockCell, sharesCell, avgCell, valueCell, profitCell);
+      els.stockHoldingsBody.append(row);
+    }
+  }
+
+  function renderStockTrades() {
+    els.stockTrades.replaceChildren();
+    els.stockTradesEmpty.hidden = state.stockTrades.length > 0;
+    for (const trade of state.stockTrades) {
+      const item = document.createElement("li");
+      item.className = "stock-trade-item";
+      const main = document.createElement("span");
+      main.className = "stock-trade-main";
+      const side = document.createElement("span");
+      side.className = `stock-trade-side ${trade.side === "buy" ? "is-buy" : "is-sell"}`;
+      side.textContent = trade.side === "buy" ? "BUY" : "SELL";
+      main.append(
+        side,
+        document.createTextNode(
+          `${trade.shares.toLocaleString("en-US")} ${trade.name} @ ${formatWon(trade.price)}`
+        )
+      );
+      const total = document.createElement("span");
+      total.className = "stock-trade-total";
+      total.textContent =
+        trade.side === "buy"
+          ? `-${formatWon(trade.total)}`
+          : `+${formatWon(trade.total)}`;
+      if (trade.side === "sell" && trade.profit !== 0) {
+        const pl = document.createElement("span");
+        pl.className = `stock-trade-pl ${stockTone(trade.profit)}`;
+        pl.textContent = ` (${formatSignedWon(trade.profit)})`;
+        total.append(pl);
+      }
+      const date = document.createElement("span");
+      date.className = "stock-trade-date";
+      date.textContent = openTimeFormatter.format(new Date(trade.createdAt));
+      item.append(main, total, date);
+      els.stockTrades.append(item);
+    }
+  }
+
+  function setStockTradeError(message) {
+    setFormMessage(els.stockTradeError, message);
+  }
+
+  function clearStockTradeResult() {
+    els.stockTradeResult.hidden = true;
+    els.stockTradeResult.textContent = "";
+    els.stockTradeResult.removeAttribute("data-outcome");
+  }
+
+  function setStockTradeResult(trade) {
+    const name = trade.name || trade.symbol;
+    const title = document.createElement("b");
+    title.textContent = `${trade.side === "buy" ? "Bought" : "Sold"} ${trade.shares.toLocaleString("en-US")} ${name} share${trade.shares === 1 ? "" : "s"}.`;
+    const copy = document.createElement("span");
+    const balance = state.user ? state.user.balance : 0;
+    if (trade.side === "buy") {
+      copy.textContent = `You paid ${formatWon(trade.total)}. Cash: ${formatWon(balance)}.`;
+    } else {
+      const profitText =
+        trade.profit === 0
+          ? ""
+          : ` Profit / loss: ${formatSignedWon(trade.profit)}.`;
+      copy.textContent = `You got ${formatWon(trade.total)}.${profitText} Cash: ${formatWon(balance)}.`;
+    }
+    els.stockTradeResult.replaceChildren(title, copy);
+    els.stockTradeResult.dataset.outcome =
+      trade.side === "buy"
+        ? "win"
+        : trade.profit > 0
+          ? "win"
+          : trade.profit < 0
+            ? "loss"
+            : "even";
+    els.stockTradeResult.hidden = false;
+  }
+
+  function updateStockTradeControls() {
+    const busy = Boolean(state.stocksBusy);
+    const stock =
+      state.stocks.find((item) => item.symbol === state.selectedStock) ||
+      null;
+    const shares = parseStockSharesClient(els.stockShares.value);
+    const holding = stock
+      ? state.stockHoldings.find((item) => item.symbol === stock.symbol)
+      : null;
+    const owned = holding ? holding.shares : 0;
+    els.stockBuyButton.disabled = busy || !stock;
+    els.stockSellButton.disabled = busy || !stock;
+    els.stockBuyButton.textContent =
+      state.stocksBusy === "buy" ? "Buying..." : "Buy";
+    els.stockSellButton.textContent =
+      state.stocksBusy === "sell" ? "Selling..." : "Sell";
+    for (const chip of els.stockChipButtons) {
+      chip.disabled = busy || !stock;
+    }
+    els.stockShares.disabled = busy || !stock;
+    els.stockEstimate.classList.remove("is-error");
+    if (!stock) {
+      els.stockEstimate.textContent = "Pick a stock to trade.";
+      return;
+    }
+    if (!String(els.stockShares.value).trim()) {
+      els.stockEstimate.textContent = `Price ${formatWon(stock.price)} per share. You own ${owned.toLocaleString("en-US")} share${owned === 1 ? "" : "s"}.`;
+      return;
+    }
+    if (shares === null) {
+      els.stockEstimate.textContent =
+        "Use a whole number of shares from 1 to 1,000,000.";
+      els.stockEstimate.classList.add("is-error");
+      return;
+    }
+    const total = stock.price * shares;
+    if (!Number.isSafeInteger(total)) {
+      els.stockEstimate.textContent = "That is too many shares.";
+      els.stockEstimate.classList.add("is-error");
+      return;
+    }
+    let text = `Cost to buy: ${formatWon(total)} · Value if sold: ${formatWon(total)}.`;
+    if (total > (state.user ? state.user.balance : 0)) {
+      text += ` You have ${formatWon(state.user ? state.user.balance : 0)}.`;
+      els.stockEstimate.classList.add("is-error");
+    } else if (shares > owned) {
+      text += ` You own ${owned.toLocaleString("en-US")} share${owned === 1 ? "" : "s"}.`;
+    }
+    els.stockEstimate.textContent = text;
+  }
+
+  function renderStocks() {
+    const balance = state.user ? state.user.balance : 0;
+    els.stockBalance.textContent = formatWon(balance);
+    setFormMessage(els.stockError, state.stockError);
+    renderStockList();
+    const selected =
+      state.stocks.find((stock) => stock.symbol === state.selectedStock) ||
+      state.stocks[0] ||
+      null;
+    if (selected) {
+      state.selectedStock = selected.symbol;
+    }
+    renderStockDetail(selected);
+    renderStockHoldings();
+    renderStockTrades();
+    const updatedAt = state.stocks.reduce(
+      (latest, stock) => Math.max(latest, stock.updatedAt || 0),
+      0
+    );
+    els.stockUpdated.textContent = updatedAt
+      ? timeFormatter.format(new Date(updatedAt))
+      : "loading";
+    updateStockTradeControls();
+  }
+
+  function applyStockSnapshot(snapshot) {
+    state.stocks = snapshot.stocks;
+    state.stockHoldings = snapshot.holdings;
+    state.stockTrades = snapshot.trades;
+    state.stockTotals = snapshot.totals;
+    if (state.user) {
+      state.user.balance = snapshot.balance;
+    }
+    if (!state.stocks.some((stock) => stock.symbol === state.selectedStock)) {
+      state.selectedStock = state.stocks[0] ? state.stocks[0].symbol : "";
+    }
+    updateAccountUi();
+  }
+
+  function cancelStockPoll() {
+    window.clearTimeout(state.stockTimer);
+    state.stockTimer = 0;
+  }
+
+  function scheduleStockPoll(delay = STOCK_POLL_MS) {
+    cancelStockPoll();
+    if (
+      state.screen !== "site" ||
+      state.tab !== "stocks" ||
+      document.hidden
+    ) {
+      return;
+    }
+    state.stockTimer = window.setTimeout(() => {
+      state.stockTimer = 0;
+      if (
+        state.screen !== "site" ||
+        state.tab !== "stocks" ||
+        document.hidden
+      ) {
+        return;
+      }
+      if (state.stocksBusy || state.stockLoading) {
+        scheduleStockPoll(1500);
+        return;
+      }
+      loadStocks({ silent: true });
+    }, delay);
+  }
+
+  async function loadStocks(options = {}) {
+    const silent = options.silent === true;
+    if (state.screen !== "site" || !state.user || state.stockLoading) {
+      return;
+    }
+    const requestId = state.stockLoadId + 1;
+    state.stockLoadId = requestId;
+    state.stockLoading = true;
+    state.stockError = "";
+    if (!silent) {
+      renderStocks();
+    } else {
+      setFormMessage(els.stockError, "");
+    }
+    try {
+      const data = await api("/api/stocks");
+      if (requestId !== state.stockLoadId || state.screen !== "site") {
+        return;
+      }
+      const snapshot = normalizeStockSnapshot(data);
+      if (!snapshot) {
+        throw new ApiError("The server sent an invalid reply.", 502);
+      }
+      state.stockLoading = false;
+      state.stocksLoaded = true;
+      applyStockSnapshot(snapshot);
+      if (state.screen === "site" && state.tab === "stocks") {
+        renderStocks();
+      }
+      scheduleStockPoll(STOCK_POLL_MS);
+    } catch (error) {
+      if (requestId !== state.stockLoadId) {
+        return;
+      }
+      state.stockLoading = false;
+      if (error instanceof ApiError && error.status === 401) {
+        expireSession("Your session ended. Enter the site password again.");
+        return;
+      }
+      state.stockError =
+        error instanceof ApiError
+          ? error.message
+          : "Could not load stocks. Try again.";
+      if (state.screen === "site" && state.tab === "stocks") {
+        renderStocks();
+      }
+      scheduleStockPoll(8000);
+    }
+  }
+
+  function handleStockListClick(event) {
+    const button =
+      event.target instanceof Element
+        ? event.target.closest("[data-stock-symbol]")
+        : null;
+    if (!button || state.stocksBusy) {
+      return;
+    }
+    const symbol = button.dataset.stockSymbol;
+    if (
+      !symbol ||
+      symbol === state.selectedStock ||
+      !state.stocks.some((stock) => stock.symbol === symbol)
+    ) {
+      return;
+    }
+    state.selectedStock = symbol;
+    els.stockShares.value = "";
+    setStockTradeError("");
+    clearStockTradeResult();
+    renderStocks();
+  }
+
+  function handleStockQuickQty(kind) {
+    if (state.stocksBusy) {
+      return;
+    }
+    const stock =
+      state.stocks.find((item) => item.symbol === state.selectedStock) ||
+      null;
+    if (!stock) {
+      return;
+    }
+    let value = 0;
+    if (kind === "max-buy") {
+      const balance = state.user ? state.user.balance : 0;
+      value = Math.min(STOCK_MAX_SHARES, Math.floor(balance / stock.price));
+      if (value < 1) {
+        setStockTradeError(
+          `Not enough wons to buy 1 share of ${stock.name}.`
+        );
+        return;
+      }
+    } else if (kind === "sell-all") {
+      const holding = state.stockHoldings.find(
+        (item) => item.symbol === stock.symbol
+      );
+      value = holding ? holding.shares : 0;
+      if (value < 1) {
+        setStockTradeError(`You do not own any shares of ${stock.name}.`);
+        return;
+      }
+    } else {
+      value = Number(kind);
+      if (!Number.isInteger(value) || value < 1) {
+        return;
+      }
+    }
+    els.stockShares.value = String(value);
+    setStockTradeError("");
+    clearStockTradeResult();
+    updateStockTradeControls();
+  }
+
+  function handleStockTradeSubmit(event) {
+    event.preventDefault();
+    submitStockTrade("buy");
+  }
+
+  async function submitStockTrade(side) {
+    if (state.screen !== "site" || !state.user || state.stocksBusy) {
+      return;
+    }
+    const stock =
+      state.stocks.find((item) => item.symbol === state.selectedStock) ||
+      null;
+    if (!stock) {
+      setStockTradeError("Pick a stock first.");
+      return;
+    }
+    const shares = parseStockSharesClient(els.stockShares.value);
+    if (shares === null) {
+      setStockTradeError(
+        "Use a whole number of shares from 1 to 1,000,000."
+      );
+      els.stockShares.focus({ preventScroll: true });
+      return;
+    }
+    const total = stock.price * shares;
+    if (!Number.isSafeInteger(total)) {
+      setStockTradeError("That trade is too large.");
+      return;
+    }
+    if (side === "buy") {
+      if (total > state.user.balance) {
+        setStockTradeError(
+          `Not enough wons. ${shares.toLocaleString("en-US")} share${shares === 1 ? "" : "s"} of ${stock.name} cost ${formatWon(total)} and you have ${formatWon(state.user.balance)}.`
+        );
+        return;
+      }
+    } else {
+      const holding = state.stockHoldings.find(
+        (item) => item.symbol === stock.symbol
+      );
+      const owned = holding ? holding.shares : 0;
+      if (owned < 1) {
+        setStockTradeError(`You do not own any shares of ${stock.name}.`);
+        return;
+      }
+      if (shares > owned) {
+        setStockTradeError(
+          `You only own ${owned.toLocaleString("en-US")} share${owned === 1 ? "" : "s"} of ${stock.name}.`
+        );
+        return;
+      }
+    }
+
+    state.walletEpoch += 1;
+    state.stockLoadId += 1;
+    state.stockLoading = false;
+    state.stocksBusy = side;
+    state.stockError = "";
+    setFormMessage(els.stockError, "");
+    setStockTradeError("");
+    clearStockTradeResult();
+    updateStockTradeControls();
+
+    try {
+      const data = await api(`/api/stocks/${side}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ symbol: stock.symbol, shares }),
+      });
+      const snapshot = normalizeStockSnapshot(data);
+      if (!snapshot) {
+        throw new ApiError("The server sent an invalid reply.", 502);
+      }
+      state.stocksBusy = "";
+      state.stocksLoaded = true;
+      state.stockLoading = false;
+      applyStockSnapshot(snapshot);
+      els.stockShares.value = "";
+      renderStocks();
+      const trade = snapshot.trade || {
+        id: 0,
+        symbol: stock.symbol,
+        name: stock.name,
+        side,
+        shares,
+        price: stock.price,
+        total,
+        profit: 0,
+        createdAt: Date.now(),
+      };
+      setStockTradeResult(trade);
+      scheduleStockPoll(STOCK_POLL_MS);
+    } catch (error) {
+      state.stocksBusy = "";
+      if (error instanceof ApiError && error.status === 401) {
+        expireSession("Your session ended. Enter the site password again.");
+        return;
+      }
+      setStockTradeError(
+        error instanceof ApiError
+          ? error.message
+          : "Something went wrong. Try again."
+      );
+      updateStockTradeControls();
+      if (error instanceof ApiError && error.status === 409) {
+        loadStocks({ silent: true });
+      } else {
+        scheduleStockPoll(STOCK_POLL_MS);
+      }
+    }
+  }
+
+  function resetStocksState() {
+    cancelStockPoll();
+    state.stockLoadId += 1;
+    state.stocks = [];
+    state.stockHoldings = [];
+    state.stockTrades = [];
+    state.stockTotals = {
+      holdingsValue: 0,
+      holdingsCost: 0,
+      holdingsProfit: 0,
+      netWorth: 0,
+    };
+    state.stocksLoaded = false;
+    state.stocksLoading = false;
+    state.stocksBusy = "";
+    state.stockError = "";
+    state.selectedStock = "515";
+    els.stockShares.value = "";
+    els.stockShares.disabled = false;
+    setFormMessage(els.stockError, "");
+    setStockTradeError("");
+    clearStockTradeResult();
+    renderStocks();
+  }
+
   /* ---------- Leaderboards and profiles ---------- */
 
   function renderLeaderboardLoading() {
@@ -3037,9 +4152,17 @@
     if (document.hidden) {
       window.clearTimeout(state.pollTimer);
       state.pollTimer = 0;
+      cancelStockPoll();
     } else {
       window.clearTimeout(state.pollTimer);
       pollMessages(state.generation);
+      if (state.tab === "stocks") {
+        if (state.stocksLoaded || state.stockLoading) {
+          loadStocks({ silent: true });
+        } else {
+          loadStocks();
+        }
+      }
     }
   }
 
@@ -3096,6 +4219,21 @@
     }
     els.blackjackHit.addEventListener("click", handleBlackjackHit);
     els.blackjackStand.addEventListener("click", handleBlackjackStand);
+    els.stockList.addEventListener("click", handleStockListClick);
+    els.stockTradeForm.addEventListener("submit", handleStockTradeSubmit);
+    els.stockSellButton.addEventListener("click", () =>
+      submitStockTrade("sell")
+    );
+    els.stockShares.addEventListener("input", () => {
+      setStockTradeError("");
+      clearStockTradeResult();
+      updateStockTradeControls();
+    });
+    for (const chip of els.stockChipButtons) {
+      chip.addEventListener("click", () =>
+        handleStockQuickQty(chip.dataset.stockQty)
+      );
+    }
     els.flipForm.addEventListener("submit", handleFlipSubmit);
     els.flipAmount.addEventListener("input", () => {
       setFormMessage(els.flipError, "");

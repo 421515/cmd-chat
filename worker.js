@@ -17,6 +17,9 @@
  *   POST /api/gamble/blackjack/start  { bet } (Bearer token)
  *   POST /api/gamble/blackjack/hit    { handId } (Bearer token)
  *   POST /api/gamble/blackjack/stand  { handId } (Bearer token)
+ *   GET  /api/stocks            (Bearer token) Simulated market, holdings and trades.
+ *   POST /api/stocks/buy        { symbol, shares } (Bearer token)
+ *   POST /api/stocks/sell       { symbol, shares } (Bearer token)
  *   GET  /api/leaderboard       (Bearer token) Top 10 players by wons.
  *   GET  /api/profile?username=<name>   (Bearer token) Player balance and game stats.
  *   GET  /api/messages?after=<id>&limit=<n>   (Bearer token is optional; adds viewer balance)
@@ -59,6 +62,56 @@ const FLIP_START_AMOUNT = 10000;
 const FLIP_BASE_CHANCE = 50;
 const FLIP_DROP_PER_STEP = 5;
 const FLIP_MIN_CHANCE = 5;
+
+const STOCK_TICK_MS = 10_000;
+const STOCK_HISTORY_LENGTH = 90;
+const STOCK_SEED_TICKS = 72;
+const STOCK_MAX_CATCHUP_TICKS = 720;
+const STOCK_MAX_SHARES_PER_TRADE = 1_000_000;
+const STOCK_DAY_MS = 24 * 60 * 60 * 1000;
+const STOCK_DEFS = [
+  {
+    symbol: "515",
+    name: "515 Corp",
+    blurb: "The old-web company behind this site.",
+    start: 515,
+    anchor: 515,
+    vol: 0.0042,
+    drift: 0.000015,
+    beta: 0.8,
+  },
+  {
+    symbol: "FAKR",
+    name: "Faker",
+    blurb: "A jumpy meme stock. High risk, high noise.",
+    start: 51,
+    anchor: 51,
+    vol: 0.012,
+    drift: 0.000005,
+    beta: 1.2,
+  },
+  {
+    symbol: "SMSG",
+    name: "Samsang",
+    blurb: "Big electronics maker. Slower moves.",
+    start: 1515,
+    anchor: 1515,
+    vol: 0.0048,
+    drift: 0.000018,
+    beta: 1,
+  },
+  {
+    symbol: "BAPL",
+    name: "Bapple",
+    blurb: "Shiny phones and fruit computers.",
+    start: 1890,
+    anchor: 1890,
+    vol: 0.0055,
+    drift: 0.000022,
+    beta: 1.05,
+  },
+];
+const STOCK_BY_SYMBOL = new Map(STOCK_DEFS.map((stock) => [stock.symbol, stock]));
 
 // The owner can be changed with the OWNER_USERNAMES secret (comma-separated).
 const OWNER_NAMES_FALLBACK = ["hyvn"];
@@ -226,6 +279,45 @@ function ensureSchema(db) {
         `),
         db.prepare(
           "CREATE INDEX IF NOT EXISTS idx_blackjack_plays_user ON blackjack_plays(user_id, id)"
+        ),
+        db.prepare(`
+          CREATE TABLE IF NOT EXISTS stock_market (
+            symbol TEXT PRIMARY KEY,
+            price INTEGER NOT NULL,
+            prev_close INTEGER NOT NULL,
+            tick INTEGER NOT NULL,
+            day_key INTEGER NOT NULL,
+            history TEXT NOT NULL,
+            updated_at INTEGER NOT NULL
+          )
+        `),
+        db.prepare(`
+          CREATE TABLE IF NOT EXISTS stock_holdings (
+            user_id INTEGER NOT NULL,
+            symbol TEXT NOT NULL,
+            shares INTEGER NOT NULL,
+            cost_wons INTEGER NOT NULL,
+            PRIMARY KEY (user_id, symbol)
+          )
+        `),
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS idx_stock_holdings_user ON stock_holdings(user_id)"
+        ),
+        db.prepare(`
+          CREATE TABLE IF NOT EXISTS stock_trades (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            symbol TEXT NOT NULL,
+            side TEXT NOT NULL,
+            shares INTEGER NOT NULL,
+            price INTEGER NOT NULL,
+            total_wons INTEGER NOT NULL,
+            profit_wons INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL
+          )
+        `),
+        db.prepare(
+          "CREATE INDEX IF NOT EXISTS idx_stock_trades_user ON stock_trades(user_id, id)"
         ),
       ]);
 
@@ -1454,6 +1546,604 @@ async function handleBlackjackStand(request, env) {
   });
 }
 
+/* ---------- Stocks ---------- */
+
+function stockTickDay(tick) {
+  return Math.floor((tick * STOCK_TICK_MS) / STOCK_DAY_MS);
+}
+
+function stockRandomFn(tick, key) {
+  const text = `${tick}:${key}`;
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  let seed = hash >>> 0;
+  return () => {
+    seed = (seed + 0x6d2b79f5) >>> 0;
+    let value = seed;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function stockNormal(rand) {
+  const first = Math.max(rand(), 1e-12);
+  const second = rand();
+  return Math.sqrt(-2 * Math.log(first)) * Math.cos(2 * Math.PI * second);
+}
+
+function stockStep(def, price, prevClose, day, tick) {
+  const tickDay = stockTickDay(tick);
+  let close = prevClose;
+  let nextDay = day;
+  if (tickDay !== day) {
+    close = price;
+    nextDay = tickDay;
+  }
+  const marketMove = stockNormal(stockRandomFn(tick, "MARKET")) * 0.0022;
+  const rand = stockRandomFn(tick, def.symbol);
+  const ownMove = stockNormal(rand) * def.vol;
+  const newsRoll = rand();
+  let newsMove = 0;
+  if (newsRoll < 0.006) {
+    newsMove = -(0.018 + rand() * 0.05);
+  } else if (newsRoll > 0.994) {
+    newsMove = 0.018 + rand() * 0.05;
+  }
+  const reversion = -0.0012 * Math.log(price / def.anchor);
+  const move = Math.max(
+    -0.2,
+    Math.min(
+      0.2,
+      def.drift + def.beta * marketMove + ownMove + newsMove + reversion
+    )
+  );
+  const next = Math.max(1, Math.round(price * Math.exp(move)));
+  return { price: next, prevClose: close, day: nextDay };
+}
+
+function parseStockHistory(raw) {
+  try {
+    const value = JSON.parse(String(raw));
+    if (!Array.isArray(value)) {
+      return [];
+    }
+    return value
+      .map((item) => Number(item))
+      .filter((item) => Number.isInteger(item) && item >= 1)
+      .slice(-STOCK_HISTORY_LENGTH);
+  } catch (error) {
+    return [];
+  }
+}
+
+async function loadStockRows(env) {
+  const result = await env.DB.prepare(
+    "SELECT symbol, price, prev_close, tick, day_key, history, updated_at FROM stock_market"
+  ).all();
+  return Array.isArray(result.results) ? result.results : [];
+}
+
+async function ensureStockMarketRows(env, now, targetTick) {
+  let rows = await loadStockRows(env);
+  const existing = new Set(rows.map((row) => String(row.symbol)));
+  let added = false;
+  for (const def of STOCK_DEFS) {
+    if (existing.has(def.symbol)) {
+      continue;
+    }
+    const startTick = targetTick - STOCK_SEED_TICKS;
+    let price = def.start;
+    let prevClose = def.start;
+    let day = stockTickDay(startTick);
+    const history = [price];
+    for (let tick = startTick + 1; tick <= targetTick; tick += 1) {
+      const step = stockStep(def, price, prevClose, day, tick);
+      price = step.price;
+      prevClose = step.prevClose;
+      day = step.day;
+      history.push(price);
+      if (history.length > STOCK_HISTORY_LENGTH) {
+        history.shift();
+      }
+    }
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO stock_market (symbol, price, prev_close, tick, day_key, history, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+    )
+      .bind(
+        def.symbol,
+        price,
+        prevClose,
+        targetTick,
+        day,
+        JSON.stringify(history),
+        now
+      )
+      .run();
+    added = true;
+  }
+  if (added) {
+    rows = await loadStockRows(env);
+  }
+  return rows;
+}
+
+async function advanceStockMarket(env, now) {
+  const targetTick = Math.floor(now / STOCK_TICK_MS);
+  let rows = await ensureStockMarketRows(env, now, targetTick);
+  let attempted = false;
+  for (const row of rows) {
+    const def = STOCK_BY_SYMBOL.get(String(row.symbol));
+    if (!def) {
+      continue;
+    }
+    const rowTick = Number(row.tick) || 0;
+    if (rowTick >= targetTick) {
+      continue;
+    }
+    attempted = true;
+    const fromTick = Math.max(rowTick, targetTick - STOCK_MAX_CATCHUP_TICKS);
+    let price = Math.max(1, Number(row.price) || def.start);
+    let prevClose = Math.max(1, Number(row.prev_close) || price);
+    let day = Number(row.day_key);
+    if (!Number.isFinite(day)) {
+      day = stockTickDay(fromTick);
+    }
+    let history = parseStockHistory(row.history);
+    if (!history.length) {
+      history = [price];
+    }
+    for (let tick = fromTick + 1; tick <= targetTick; tick += 1) {
+      const step = stockStep(def, price, prevClose, day, tick);
+      price = step.price;
+      prevClose = step.prevClose;
+      day = step.day;
+      history.push(price);
+      if (history.length > STOCK_HISTORY_LENGTH) {
+        history.shift();
+      }
+    }
+    await env.DB.prepare(
+      "UPDATE stock_market SET price = ?, prev_close = ?, tick = ?, day_key = ?, history = ?, updated_at = ? WHERE symbol = ? AND tick = ?"
+    )
+      .bind(
+        price,
+        prevClose,
+        targetTick,
+        day,
+        JSON.stringify(history),
+        now,
+        def.symbol,
+        rowTick
+      )
+      .run();
+  }
+  if (attempted) {
+    rows = await loadStockRows(env);
+  }
+  const state = new Map();
+  for (const row of rows) {
+    const def = STOCK_BY_SYMBOL.get(String(row.symbol));
+    if (def) {
+      state.set(def.symbol, { def, row });
+    }
+  }
+  return state;
+}
+
+function publicStock(def, row) {
+  const price = Math.max(1, Number(row.price) || def.start);
+  const prevClose = Math.max(1, Number(row.prev_close) || price);
+  const history = parseStockHistory(row.history);
+  if (!history.length) {
+    history.push(price);
+  } else if (history[history.length - 1] !== price) {
+    history.push(price);
+    if (history.length > STOCK_HISTORY_LENGTH) {
+      history.shift();
+    }
+  }
+  const change = price - prevClose;
+  const changePercent = Math.round((change / prevClose) * 10000) / 100;
+  return {
+    symbol: def.symbol,
+    ticker: def.symbol,
+    name: def.name,
+    blurb: def.blurb,
+    price,
+    prevClose,
+    change,
+    changePercent,
+    history,
+    high: Math.max(price, ...history),
+    low: Math.min(price, ...history),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+async function getStockMarket(env, now) {
+  const state = await advanceStockMarket(env, now);
+  return STOCK_DEFS.map((def) => {
+    const entry = state.get(def.symbol);
+    if (!entry) {
+      throw new Error(`Missing stock market row for ${def.symbol}.`);
+    }
+    return publicStock(entry.def, entry.row);
+  });
+}
+
+function stockTradeFromRow(row, nameBySymbol) {
+  const symbol = String(row.symbol);
+  return {
+    id: Number(row.id),
+    symbol,
+    name: nameBySymbol.get(symbol) || symbol,
+    side: row.side === "sell" ? "sell" : "buy",
+    shares: Number(row.shares),
+    price: Number(row.price),
+    total: Number(row.total_wons),
+    profit: Number(row.profit_wons) || 0,
+    createdAt: Number(row.created_at),
+  };
+}
+
+async function buildStockSnapshot(env, userId, now, trade = null) {
+  const stocks = await getStockMarket(env, now);
+  const stockBySymbol = new Map(stocks.map((stock) => [stock.symbol, stock]));
+  const nameBySymbol = new Map(
+    stocks.map((stock) => [stock.symbol, stock.name])
+  );
+  const [balanceResult, holdingsResult, tradesResult] = await env.DB.batch([
+    env.DB.prepare("SELECT balance FROM users WHERE id = ?").bind(userId),
+    env.DB.prepare(
+      "SELECT symbol, shares, cost_wons FROM stock_holdings WHERE user_id = ? AND shares > 0 ORDER BY symbol"
+    ).bind(userId),
+    env.DB.prepare(
+      "SELECT id, symbol, side, shares, price, total_wons, profit_wons, created_at FROM stock_trades WHERE user_id = ? ORDER BY id DESC LIMIT 10"
+    ).bind(userId),
+  ]);
+  const balanceRow =
+    balanceResult && Array.isArray(balanceResult.results)
+      ? balanceResult.results[0]
+      : null;
+  if (!balanceRow || !Number.isFinite(Number(balanceRow.balance))) {
+    throw new Error("Could not read the account balance for stocks.");
+  }
+  const balance = Math.max(0, Math.round(Number(balanceRow.balance)));
+
+  const holdingRows =
+    holdingsResult && Array.isArray(holdingsResult.results)
+      ? holdingsResult.results
+      : [];
+  const holdings = [];
+  for (const row of holdingRows) {
+    const symbol = String(row.symbol);
+    const stock = stockBySymbol.get(symbol);
+    const shares = Number(row.shares);
+    const costWons = Math.max(0, Math.round(Number(row.cost_wons) || 0));
+    if (!stock || !Number.isInteger(shares) || shares < 1) {
+      continue;
+    }
+    const valueWons = shares * stock.price;
+    if (!Number.isSafeInteger(valueWons)) {
+      continue;
+    }
+    const profitWons = valueWons - costWons;
+    holdings.push({
+      symbol,
+      ticker: stock.ticker,
+      name: stock.name,
+      shares,
+      avgCost: Math.round(costWons / shares),
+      costWons,
+      valueWons,
+      profitWons,
+      profitPercent:
+        costWons > 0
+          ? Math.round((profitWons / costWons) * 10000) / 100
+          : 0,
+    });
+  }
+
+  const tradeRows =
+    tradesResult && Array.isArray(tradesResult.results)
+      ? tradesResult.results
+      : [];
+  const trades = tradeRows.map((row) =>
+    stockTradeFromRow(row, nameBySymbol)
+  );
+  const holdingsValue = holdings.reduce(
+    (total, holding) => total + holding.valueWons,
+    0
+  );
+  const holdingsCost = holdings.reduce(
+    (total, holding) => total + holding.costWons,
+    0
+  );
+  const holdingsProfit = holdingsValue - holdingsCost;
+
+  const snapshot = {
+    balance,
+    stocks,
+    holdings,
+    trades,
+    totals: {
+      holdingsValue,
+      holdingsCost,
+      holdingsProfit,
+      netWorth: balance + holdingsValue,
+    },
+    tickMs: STOCK_TICK_MS,
+    serverTime: now,
+  };
+  if (trade) {
+    snapshot.trade = trade;
+  }
+  return snapshot;
+}
+
+function parseStockShares(raw) {
+  let value = NaN;
+  if (typeof raw === "number") {
+    value = raw;
+  } else if (typeof raw === "string") {
+    const compact = raw.replace(/,/g, "").trim();
+    if (!/^\d{1,9}$/.test(compact)) {
+      return null;
+    }
+    value = Number(compact);
+  }
+  if (
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > STOCK_MAX_SHARES_PER_TRADE
+  ) {
+    return null;
+  }
+  return value;
+}
+
+async function restoreStockHolding(env, userId, symbol, shares, costWons) {
+  if (shares < 1) {
+    return;
+  }
+  await env.DB.prepare(
+    "INSERT INTO stock_holdings (user_id, symbol, shares, cost_wons) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, symbol) DO UPDATE SET shares = excluded.shares, cost_wons = excluded.cost_wons"
+  )
+    .bind(userId, symbol, shares, costWons)
+    .run();
+}
+
+async function recordStockTrade(
+  env,
+  userId,
+  symbol,
+  side,
+  shares,
+  price,
+  total,
+  profit,
+  createdAt
+) {
+  let id = 0;
+  try {
+    const inserted = await env.DB.prepare(
+      "INSERT INTO stock_trades (user_id, symbol, side, shares, price, total_wons, profit_wons, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    )
+      .bind(userId, symbol, side, shares, price, total, profit, createdAt)
+      .run();
+    id = Number(inserted && inserted.meta && inserted.meta.last_row_id) || 0;
+  } catch (error) {
+    console.error("515 stock trade history insert failed", error);
+  }
+  return id;
+}
+
+async function handleStocksGet(request, env) {
+  if (request.method !== "GET") {
+    return fail(405, "Method not allowed.", { allow: "GET, OPTIONS" });
+  }
+  const user = await getSessionUser(request, env);
+  if (!user) {
+    return fail(401, "Log in to continue.");
+  }
+  const snapshot = await buildStockSnapshot(env, user.id, Date.now());
+  return json(snapshot);
+}
+
+async function handleStockTrade(request, env, side) {
+  if (request.method !== "POST") {
+    return fail(405, "Method not allowed.", { allow: "POST, OPTIONS" });
+  }
+  const user = await getSessionUser(request, env);
+  if (!user) {
+    return fail(401, "Log in to continue.");
+  }
+  const { payload, error } = await readJson(request);
+  if (error) {
+    return error;
+  }
+  const rawSymbol =
+    typeof payload.symbol === "string"
+      ? payload.symbol.trim().toUpperCase()
+      : "";
+  const def = STOCK_BY_SYMBOL.get(rawSymbol);
+  if (!def) {
+    return fail(400, "Pick a stock: 515, FAKR, SMSG or BAPL.");
+  }
+  const shares = parseStockShares(payload.shares);
+  if (shares === null) {
+    return fail(
+      400,
+      "Use a whole number of shares above 0. You can trade up to 1,000,000 shares at once."
+    );
+  }
+
+  const now = Date.now();
+  const stocks = await getStockMarket(env, now);
+  const stock = stocks.find((item) => item.symbol === def.symbol);
+  if (!stock) {
+    throw new Error("The stock price is not ready.");
+  }
+  const price = stock.price;
+  const total = price * shares;
+  if (!Number.isSafeInteger(total)) {
+    return fail(400, "That trade is too large.");
+  }
+
+  if (side === "buy") {
+    const debit = await env.DB.prepare(
+      "UPDATE users SET balance = balance - ? WHERE id = ? AND balance >= ? RETURNING balance"
+    )
+      .bind(total, user.id, total)
+      .all();
+    const debitRow =
+      debit && Array.isArray(debit.results) ? debit.results[0] : null;
+    if (!debitRow) {
+      const fresh = await env.DB.prepare(
+        "SELECT balance FROM users WHERE id = ?"
+      )
+        .bind(user.id)
+        .first();
+      const balance = fresh ? Number(fresh.balance) : user.balance;
+      return fail(
+        400,
+        `Not enough wons. ${shares} share${shares === 1 ? "" : "s"} of ${def.name} cost ${formatWonText(total)} and you have ${formatWonText(balance)}.`
+      );
+    }
+
+    try {
+      await env.DB.prepare(
+        "INSERT INTO stock_holdings (user_id, symbol, shares, cost_wons) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, symbol) DO UPDATE SET shares = shares + excluded.shares, cost_wons = cost_wons + excluded.cost_wons"
+      )
+        .bind(user.id, def.symbol, shares, total)
+        .run();
+    } catch (insertError) {
+      await env.DB.prepare(
+        "UPDATE users SET balance = balance + ? WHERE id = ?"
+      )
+        .bind(total, user.id)
+        .run()
+        .catch(() => {});
+      throw insertError;
+    }
+
+    const tradeId = await recordStockTrade(
+      env,
+      user.id,
+      def.symbol,
+      "buy",
+      shares,
+      price,
+      total,
+      0,
+      now
+    );
+    const snapshot = await buildStockSnapshot(env, user.id, now, {
+      id: tradeId,
+      symbol: def.symbol,
+      name: def.name,
+      side: "buy",
+      shares,
+      price,
+      total,
+      profit: 0,
+      createdAt: now,
+    });
+    return json(snapshot);
+  }
+
+  const holding = await env.DB.prepare(
+    "SELECT shares, cost_wons FROM stock_holdings WHERE user_id = ? AND symbol = ?"
+  )
+    .bind(user.id, def.symbol)
+    .first();
+  const owned = holding ? Number(holding.shares) || 0 : 0;
+  if (!holding || owned < shares) {
+    if (owned < 1) {
+      return fail(400, `You do not own any shares of ${def.name}.`);
+    }
+    return fail(
+      400,
+      `You only own ${owned} share${owned === 1 ? "" : "s"} of ${def.name}.`
+    );
+  }
+  const costWons = Math.max(0, Math.round(Number(holding.cost_wons) || 0));
+  const releasedCost =
+    shares === owned ? costWons : Math.round((costWons * shares) / owned);
+  const safeReleasedCost = Math.min(costWons, Math.max(0, releasedCost));
+  const nextShares = owned - shares;
+  const nextCost = costWons - safeReleasedCost;
+
+  let updated;
+  if (nextShares === 0) {
+    updated = await env.DB.prepare(
+      "DELETE FROM stock_holdings WHERE user_id = ? AND symbol = ? AND shares = ? AND cost_wons = ?"
+    )
+      .bind(user.id, def.symbol, owned, costWons)
+      .run();
+  } else {
+    updated = await env.DB.prepare(
+      "UPDATE stock_holdings SET shares = ?, cost_wons = ? WHERE user_id = ? AND symbol = ? AND shares = ? AND cost_wons = ?"
+    )
+      .bind(nextShares, nextCost, user.id, def.symbol, owned, costWons)
+      .run();
+  }
+  const changed =
+    Number(updated && updated.meta && updated.meta.changes) || 0;
+  if (changed !== 1) {
+    return fail(409, "Your shares changed. Try again.");
+  }
+
+  let credited;
+  try {
+    credited = await env.DB.prepare(
+      "UPDATE users SET balance = balance + ? WHERE id = ?"
+    )
+      .bind(total, user.id)
+      .run();
+  } catch (creditError) {
+    await restoreStockHolding(env, user.id, def.symbol, owned, costWons).catch(
+      () => {}
+    );
+    throw creditError;
+  }
+  if (Number(credited && credited.meta && credited.meta.changes) !== 1) {
+    await restoreStockHolding(env, user.id, def.symbol, owned, costWons).catch(
+      () => {}
+    );
+    throw new Error("The stock sale could not add wons to the account.");
+  }
+
+  const profit = total - safeReleasedCost;
+  const tradeId = await recordStockTrade(
+    env,
+    user.id,
+    def.symbol,
+    "sell",
+    shares,
+    price,
+    total,
+    profit,
+    now
+  );
+  const snapshot = await buildStockSnapshot(env, user.id, now, {
+    id: tradeId,
+    symbol: def.symbol,
+    name: def.name,
+    side: "sell",
+    shares,
+    price,
+    total,
+    profit,
+    createdAt: now,
+  });
+  return json(snapshot);
+}
+
 async function handleLeaderboard(request, env) {
   if (request.method !== "GET") {
     return fail(405, "Method not allowed.", { allow: "GET, OPTIONS" });
@@ -2092,6 +2782,15 @@ async function handleApi(request, env) {
   }
   if (pathname === "/api/gamble/blackjack/stand") {
     return handleBlackjackStand(request, env);
+  }
+  if (pathname === "/api/stocks") {
+    return handleStocksGet(request, env);
+  }
+  if (pathname === "/api/stocks/buy") {
+    return handleStockTrade(request, env, "buy");
+  }
+  if (pathname === "/api/stocks/sell") {
+    return handleStockTrade(request, env, "sell");
   }
   if (pathname === "/api/leaderboard") {
     return handleLeaderboard(request, env);

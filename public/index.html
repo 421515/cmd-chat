@@ -90,6 +90,7 @@
               <button class="side-tab is-active" type="button" data-tab="chat" aria-current="page">Chat <span id="chat-unread" class="tab-count" hidden></span></button>
               <button class="side-tab" type="button" data-tab="about">About</button>
               <button class="side-tab" type="button" data-tab="gamble">Gamble <span class="new-flag">NEW!</span></button>
+              <button class="side-tab" type="button" data-tab="stocks">Stocks <span class="new-flag">NEW!</span></button>
               <button class="side-tab" type="button" data-tab="leaderboards">Leaderboards</button>
             </nav>
           </div>
@@ -158,6 +159,7 @@
                 <li><b>Chat</b> is the main room. Everyone who logs in sees every message. Messages stay saved on the server.</li>
                 <li><b>Wons</b> are the money at the top right. Every new account starts with <b>₩10,000</b>. Wons are play money.</li>
                 <li><b>Gamble</b> has two tabs: <b>Games</b> and <b>Packs</b>. Games has <b>Flip</b> (bet wons on heads or tails and win double your bet if the coin lands on your side) and <b>Blackjack</b> (play one on one against the dealer in a pixel-art popup table). Packs lets you open a 515 pack for <b>₩515</b> or a 777 pack for <b>₩777</b>. Each pack gives a random prize. The 515 pack pays up to ₩51,500 and the 777 pack pays up to ₩7,000,000,000.</li>
+                <li><b>Stocks</b> is a simulated market with <b>515</b>, <b>Faker</b>, <b>Samsang</b> and <b>Bapple</b>. Buy and sell shares with wons. Prices move every 10 seconds and the chart shows the last 15 minutes.</li>
                 <li><b>Leaderboards</b> shows the top 10 players with the most wons. Click a username in chat or in the list to see that player's profile.</li>
                 <li><b>/flex</b> shows your real balance in the chat. Type it as a whole message. The server reads your balance, so nobody can fake it.</li>
               </ul>
@@ -312,6 +314,114 @@
                 <ul id="pack-history" class="pack-history"></ul>
                 <p class="fine">Each open is random and uses a new roll. Wons are play money only.</p>
               </section>
+            </div>
+          </section>
+
+          <section id="tab-stocks" class="tab-panel" data-panel="stocks" aria-label="Stocks" hidden>
+            <div class="panel-pad stock-pad">
+              <div class="stock-head-row">
+                <div>
+                  <h1 class="page-heading">STOCKS</h1>
+                  <p class="page-sub">Buy and sell shares of 515, Faker, Samsang and Bapple. Prices move every 10 seconds.</p>
+                </div>
+                <div class="stock-cash">CASH <b id="stock-balance">₩0</b></div>
+              </div>
+              <hr>
+              <div class="stock-layout">
+                <div class="stock-market-col">
+                  <div class="stock-col-head">
+                    <h2>MARKET</h2>
+                    <span class="stock-live"><span class="live-dot" aria-hidden="true"></span> LIVE · <span id="stock-updated">loading</span></span>
+                  </div>
+                  <div id="stock-list" class="stock-list" role="group" aria-label="Stocks"></div>
+                  <p id="stock-error" class="form-error" role="alert" hidden></p>
+                </div>
+                <div class="stock-detail-col">
+                  <article id="stock-detail" class="stock-detail" aria-label="Selected stock">
+                    <div class="stock-detail-head">
+                      <div class="stock-detail-name">
+                        <span id="stock-ticker" class="stock-ticker-badge">515</span>
+                        <div>
+                          <h2 id="stock-name">Loading...</h2>
+                          <p id="stock-blurb" class="stock-blurb">Getting the market.</p>
+                        </div>
+                      </div>
+                      <div class="stock-price-wrap">
+                        <strong id="stock-price" class="stock-big-price">₩0</strong>
+                        <span id="stock-change" class="stock-big-change">0.00%</span>
+                      </div>
+                    </div>
+                    <div class="stock-chart-shell">
+                      <div id="stock-chart" class="stock-chart" role="img" aria-label="Price history chart"></div>
+                      <div class="stock-chart-foot"><span>15 MINUTES AGO</span><span>NOW</span></div>
+                    </div>
+                    <dl class="stock-stats">
+                      <div><dt>High</dt><dd id="stock-high">—</dd></div>
+                      <div><dt>Low</dt><dd id="stock-low">—</dd></div>
+                      <div><dt>Prev close</dt><dd id="stock-prev">—</dd></div>
+                      <div><dt>You own</dt><dd id="stock-owned">0 shares</dd></div>
+                    </dl>
+                    <div class="stock-trade-grid">
+                      <div class="stock-trade-box">
+                        <h3>TRADE</h3>
+                        <form id="stock-trade-form" class="stock-trade-form" novalidate>
+                          <label for="stock-shares">Shares</label>
+                          <div class="stock-trade-row">
+                            <input id="stock-shares" class="stock-shares" name="shares" type="text" inputmode="numeric" maxlength="9" autocomplete="off" placeholder="1">
+                            <button id="stock-buy-button" class="retro-button stock-buy-button" type="submit">Buy</button>
+                            <button id="stock-sell-button" class="retro-button stock-sell-button" type="button">Sell</button>
+                          </div>
+                          <div class="stock-quick" aria-label="Quick share amounts">
+                            <button class="stock-chip" type="button" data-stock-qty="1">1</button>
+                            <button class="stock-chip" type="button" data-stock-qty="5">5</button>
+                            <button class="stock-chip" type="button" data-stock-qty="10">10</button>
+                            <button class="stock-chip" type="button" data-stock-qty="max-buy">MAX BUY</button>
+                            <button class="stock-chip" type="button" data-stock-qty="sell-all">SELL ALL</button>
+                          </div>
+                          <p id="stock-estimate" class="stock-estimate">Type how many shares you want.</p>
+                          <p id="stock-trade-error" class="form-error" role="alert" hidden></p>
+                          <p id="stock-trade-result" class="pack-result stock-result" role="status" aria-live="polite" hidden></p>
+                        </form>
+                      </div>
+                      <div class="stock-position-box">
+                        <h3>YOUR POSITION</h3>
+                        <p id="stock-position-empty" class="stock-position-empty">You do not own this stock yet.</p>
+                        <dl id="stock-position" class="stock-position" hidden>
+                          <div><dt>Shares</dt><dd id="stock-pos-shares">0</dd></div>
+                          <div><dt>Avg cost</dt><dd id="stock-pos-avg">₩0</dd></div>
+                          <div><dt>Value</dt><dd id="stock-pos-value">₩0</dd></div>
+                          <div><dt>Profit / loss</dt><dd id="stock-pos-profit">₩0</dd></div>
+                        </dl>
+                      </div>
+                    </div>
+                  </article>
+                </div>
+              </div>
+              <hr>
+              <div class="stock-lower">
+                <section class="stock-portfolio-box" aria-labelledby="stock-portfolio-title">
+                  <div class="stock-col-head">
+                    <h2 id="stock-portfolio-title">YOUR PORTFOLIO</h2>
+                    <span class="stock-portfolio-total">VALUE <b id="stock-total-value">₩0</b></span>
+                  </div>
+                  <div class="stock-summary">
+                    <div><span>Holdings cost</span><b id="stock-total-cost">₩0</b></div>
+                    <div><span>Profit / loss</span><b id="stock-total-profit">₩0</b></div>
+                    <div><span>Net worth</span><b id="stock-total-net">₩0</b></div>
+                  </div>
+                  <table class="stock-table">
+                    <thead><tr><th scope="col">Stock</th><th scope="col">Shares</th><th scope="col">Avg cost</th><th scope="col">Value</th><th scope="col">P / L</th></tr></thead>
+                    <tbody id="stock-holdings-body"></tbody>
+                  </table>
+                  <p id="stock-holdings-empty" class="stock-empty">You have no stocks yet. Pick one and buy some shares.</p>
+                </section>
+                <section class="stock-trades-box" aria-labelledby="stock-trades-title">
+                  <h2 id="stock-trades-title">RECENT TRADES</h2>
+                  <ul id="stock-trades" class="stock-trades"></ul>
+                  <p id="stock-trades-empty" class="stock-empty">No trades yet.</p>
+                </section>
+              </div>
+              <p class="fine">All stock prices are simulated play money and can go up or down. Wons are not real money.</p>
             </div>
           </section>
 

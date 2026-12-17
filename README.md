@@ -9,7 +9,7 @@
 1. Open the site. A black screen asks for the site password. The default password is `515`.
 2. After the right password, log in or create an account. Usernames have 2–20 characters: start with a letter or number, then letters, numbers, `_`, `.` or `-`. Usernames must be unique. You cannot use a name that an existing account has, even with different capital letters. Passwords need 6 or more characters.
 3. New accounts start with **₩10,000**. The balance is always shown at the top right.
-4. The side tabs are **Chat**, **About**, **Gamble** and **Leaderboards**.
+4. The side tabs are **Chat**, **About**, **Gamble**, **Stocks** and **Leaderboards**.
 5. In Chat, type `/flex` as a whole message. The server reads your real balance and posts a flex message. Every logged-in user can see it.
 6. Type `/gift username amount` (for example, `/gift arjun 500`) to give wons to another player. Type `/help` to see the command list.
 7. The owner account has more commands: `/give username amount` adds wons (use your own name to add to yourself), `/set username amount` sets an exact balance, `/take username amount` removes wons, `/reset username` sets a player back to ₩10,000, and `/users` lists all accounts and balances. Owner money commands are private: the server does not post them in the chat, and only the owner sees the reply. `/gift` is still public and shows in the chat.
@@ -17,7 +17,8 @@
 9. In Packs, open a **515 Pack** for **₩515** or a **777 Pack** for **₩777**. A 515 pack pays one random prize: ₩0 (40%), ₩100 (25%), ₩250 (20%), ₩515 (10%), ₩1,030 (3%), ₩5,150 (1.8%) or ₩51,500 (0.2%). A 777 pack has the same chances with bigger prizes: ₩0 (40.13%), ₩150 (25%), ₩375 (20%), ₩777 (10%), ₩1,550 (3%), ₩7,770 (1.8%) or ₩7,000,000,000 (0.07%).
 10. In Games, **Flip** lets you bet wons and pick heads or tails. If the coin lands on your side, you win double your bet (you get 2× the bet back). The server sets the win chance. The page does not show the exact chance.
 11. In Games, **Blackjack** opens a pixel-art popup table. Play one on one against the dealer. Type a bet and press Deal. Get closer to 21 than the dealer without going over. Face cards count as 10 and aces count as 1 or 11. Press Hit to take another card or Stand to hold. The dealer stands on 17. A normal win pays 2× your bet, blackjack pays 3 to 2, and a push returns your bet. Press **Leave table** to close the popup at any time. A hand in progress stays saved, so you can resume it later.
-12. **Leaderboards** shows the top 10 players with the most wons. Click a username in chat or on the leaderboard to open a profile popup. The profile shows the player's wons, total made, total lost, net, wins, losses, and win/loss ratio in percentages. Stats count 515 packs, 777 packs, Flip games and Blackjack hands.
+12. **Stocks** is a simulated market with four stocks: **515** (`515`), **Faker** (`FAKR`), **Samsang** (`SMSG`) and **Bapple** (`BAPL`). Prices move every 10 seconds with market noise, trends and news jumps. Pick a stock to see its 15-minute chart. Type a number of shares to buy or sell, or use the quick buttons. You can own more than one stock. Your portfolio shows the current value, profit or loss, and your last 10 trades. All trades and prices use play wons.
+13. **Leaderboards** shows the top 10 players with the most wons. Click a username in chat or on the leaderboard to open a profile popup. The profile shows the player's wons, total made, total lost, net, wins, losses, and win/loss ratio in percentages. Stats count 515 packs, 777 packs, Flip games and Blackjack hands.
 
 Wons are play money. They have no real value. Chat messages and balances are stored on the server. Passwords are stored as PBKDF2-SHA-256 hashes, and login tokens are stored as SHA-256 hashes.
 
@@ -62,6 +63,9 @@ npm run check
 | `POST` | `/api/gamble/blackjack/start` | Start a Blackjack hand with `{ "bet": 100 }`. Needs a token. An active hand is resumed instead of charging again. |
 | `POST` | `/api/gamble/blackjack/hit` | Take a card for `{ "handId": 1 }`. Needs a token. |
 | `POST` | `/api/gamble/blackjack/stand` | Stand and let the dealer draw for `{ "handId": 1 }`. Needs a token. |
+| `GET` | `/api/stocks` | Get the simulated market, your holdings, your portfolio totals and your last 10 trades. Needs a token. |
+| `POST` | `/api/stocks/buy` | Buy shares with `{ "symbol": "515", "shares": 2 }`. Needs a token. Returns the updated market and holdings plus the new `trade`. |
+| `POST` | `/api/stocks/sell` | Sell shares with `{ "symbol": "FAKR", "shares": 1 }`. Needs a token. Returns the updated market and holdings plus the new `trade`. |
 | `GET` | `/api/leaderboard` | Get the top 10 accounts by wons. Needs a token. |
 | `GET` | `/api/profile?username=<name>` | Get one player's balance and pack/Flip/Blackjack stats. Needs a token. |
 | `GET` | `/api/messages?after=<id>&limit=<n>` | Get the latest messages or messages newer than an id. With a token, also returns the viewer's current balance. |
